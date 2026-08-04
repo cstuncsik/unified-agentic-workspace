@@ -1,0 +1,36 @@
+e2e/specs/settings.e2e.ts
+  s_1c87cde98da67c::t_a242442ecff8a9 21-23,26-30,38-42
+  s_1c87cde98da67c::t_78ad4ca74a3c72 64,68,73,80-82
+  s_1c87cde98da67c::t_58e3cda6c1c130 43
+src/stores/appConfig.ts
+  s_1c87cde98da67c::t_228afb87056555 59
+src-tauri/src/services/config.rs
+  s_1c87cde98da67c::t_a488d20820cccb 633-637,645,648,651
+  s_1c87cde98da67c::t_d39f279ff30382 666,672-743
+  s_1c87cde98da67c::t_da519ad737ad01 333-335,337-340
+  s_1c87cde98da67c::t_5847b5f6e4dc48 356-363
+  s_1c87cde98da67c::t_b3d6a5874cfabb 378-381,385-387,389
+  s_1c87cde98da67c::t_f0cc8fbb901b01 148-201,207-210
+  s_1c87cde98da67c::t_597c56dd07c82b 277-280,286-307,315-316,319,323-327
+src/components/SettingsView.vue
+  s_1c87cde98da67c::t_bea53ca5de7366 10-18,20,26,29-43,48,53,67,73-74,76-77,79-80,84,87-92,98-99,101-105,142-147
+e2e/specs/agent-terminal.e2e.ts
+  s_1c87cde98da67c::t_3b28466c1c280e 231-240
+  s_1c87cde98da67c::t_5f837e681ed16f 194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.20",
+  "base_commit_sha": "1d6d5189dd8bd94e60c338614ae61a24283cb08c",
+  "prompts": {},
+  "sessions": {
+    "s_1c87cde98da67c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a21bf4c-dc43-4544-9869-aa2616cfc682",
+        "model": "claude-fable-5"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
