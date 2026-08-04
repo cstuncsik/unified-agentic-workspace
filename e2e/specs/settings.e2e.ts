@@ -18,15 +18,28 @@ describe("settings", () => {
   });
 
   it("saves agent args + fontSize, preserving hand-edited theme + unknown keys", async () => {
+    // Pre-seed agent values too: the form must LOAD them (not start blank) —
+    // merge_edits overwrites every submitted agent, so an empty-loading form
+    // would silently erase the user's bin/args on Save.
     fs.writeFileSync(
       CONFIG,
-      JSON.stringify({ keepMe: "yes", terminal: { theme: { background: "#0a0a12" } } }),
+      JSON.stringify({
+        keepMe: "yes",
+        terminal: { theme: { background: "#0a0a12" } },
+        agents: { "claude-code": { bin: "/usr/local/bin/cc" }, codex: { args: ["--pre"] } },
+      }),
     );
 
     await (await $("button*=Settings")).click();
     await (await $('[data-testid="settings-view"]')).waitForExist({ timeout: 10_000 });
     // The form renders only once getForEdit() resolves (the `loaded` gate).
     await (await $('[data-testid="args-claude-code"]')).waitForExist({ timeout: 10_000 });
+
+    // The form is seeded from the file (proves the get_config_for_edit round-trip).
+    expect(await (await $('[data-testid="bin-claude-code"]')).getValue()).toBe(
+      "/usr/local/bin/cc",
+    );
+    expect(await (await $('[data-testid="args-codex"]')).getValue()).toBe("--pre");
 
     // Set the textarea via the DOM + a real "input" event: wdio's setValue treats
     // "\n" as Enter and can collapse blank lines, which would hide the very
@@ -48,26 +61,24 @@ describe("settings", () => {
       (document.querySelector('[data-testid="settings-save"]') as HTMLButtonElement)?.click(),
     );
 
+    // Poll one "file rewritten" signal; the real assertions are the expects below.
     await browser.waitUntil(
       () => {
         try {
-          const c = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
-          return (
-            c.keepMe === "yes" &&
-            c.terminal?.theme?.background === "#0a0a12" &&
-            c.terminal?.fontSize === 16 &&
-            Array.isArray(c.agents?.["claude-code"]?.args)
-          );
+          return JSON.parse(fs.readFileSync(CONFIG, "utf8")).terminal?.fontSize === 16;
         } catch {
           return false;
         }
       },
-      { timeout: 10_000, timeoutMsg: "merged config not written with preserved keys" },
+      { timeout: 10_000, timeoutMsg: "merged config not written" },
     );
 
     const cfg = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
     expect(cfg.agents["claude-code"].args).toEqual(["--uaw-set", "--msg hello there"]);
     expect(cfg.keepMe).toBe("yes"); // unknown top-level key preserved
     expect(cfg.terminal.theme.background).toBe("#0a0a12"); // hand-edited theme preserved
+    // Untouched fields round-trip losslessly (seeded → form → Save → file).
+    expect(cfg.agents["claude-code"].bin).toBe("/usr/local/bin/cc");
+    expect(cfg.agents.codex.args).toEqual(["--pre"]);
   });
 });

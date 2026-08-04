@@ -145,24 +145,69 @@ pub fn parse(contents: &str) -> (Config, Option<String>) {
     (cfg, None)
 }
 
+enum ReadErr {
+    NotRegular,
+    TooLarge,
+    Unreadable,
+}
+
+impl ReadErr {
+    fn msg(&self) -> &'static str {
+        match self {
+            ReadErr::NotRegular => "must be a regular file",
+            ReadErr::TooLarge => "is too large",
+            ReadErr::Unreadable => "is unreadable",
+        }
+    }
+}
+
+/// Guarded open+read shared by the read and save paths (each maps the outcome to
+/// its own fail-soft/fail-closed semantics). `Ok(None)` (absent) ONLY on NotFound —
+/// any other stat/open error is `Unreadable`, so a transient failure can never be
+/// mistaken for first-run. Symlinks are refused at open time (`O_NOFOLLOW` on
+/// unix) and type/size are checked on the opened handle, so the guards can't race
+/// a file swap; the `symlink_metadata` pre-check covers non-unix.
+fn read_guarded(path: &Path) -> Result<Option<String>, ReadErr> {
+    use std::io::{ErrorKind, Read};
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => return Err(ReadErr::NotRegular),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(ReadErr::Unreadable),
+        Ok(_) => {}
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = match opts.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(ReadErr::Unreadable),
+    };
+    let meta = f.metadata().map_err(|_| ReadErr::Unreadable)?;
+    if !meta.is_file() {
+        return Err(ReadErr::NotRegular);
+    }
+    if meta.len() > MAX_BYTES {
+        return Err(ReadErr::TooLarge);
+    }
+    let mut s = String::new();
+    f.read_to_string(&mut s).map_err(|_| ReadErr::Unreadable)?;
+    Ok(Some(s))
+}
+
 /// Read + parse the config at `path`. Impure (fs) but path-parameterized so it is
 /// testable with real tempfiles (no `AppHandle`). Fail-safe: absent → defaults,
 /// NO warning (first-run silence); symlink / non-regular / oversize / unreadable →
 /// defaults + a dataless warning; regular file → `parse`.
 pub fn read_config_at(path: &Path) -> (Config, Option<String>) {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(_) => return (Config::default(), None), // absent
-    };
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return (Config::default(), Some("config.json must be a regular file; using defaults.".to_string()));
-    }
-    if meta.len() > MAX_BYTES {
-        return (Config::default(), Some("config.json is too large; using defaults.".to_string()));
-    }
-    match std::fs::read_to_string(path) {
-        Ok(s) => parse(&s),
-        Err(_) => (Config::default(), Some("config.json is unreadable; using defaults.".to_string())),
+    match read_guarded(path) {
+        Ok(None) => (Config::default(), None), // absent
+        Ok(Some(s)) => parse(&s),
+        Err(e) => (Config::default(), Some(format!("config.json {}; using defaults.", e.msg()))),
     }
 }
 
@@ -229,32 +274,16 @@ pub fn merge_edits(raw: &str, edits: &EditConfig) -> Result<String, String> {
         .unwrap()
         .insert("fontSize".to_string(), Value::from(edits.font_size));
 
-    let agents = obj
-        .entry("agents")
-        .or_insert_with(|| Value::Object(serde_json::Map::new()));
-    if !agents.is_object() {
-        *agents = Value::Object(serde_json::Map::new());
+    if let Some(agents) = obj.get_mut("agents") {
+        if !agents.is_object() {
+            *agents = Value::Object(serde_json::Map::new());
+        }
     }
-    let agents_obj = agents.as_object_mut().unwrap();
     for (id, edit) in &edits.agents {
         if !PTY_AGENT_IDS.contains(&id.as_str()) {
             continue;
         }
-        let entry = agents_obj
-            .entry(id.clone())
-            .or_insert_with(|| Value::Object(serde_json::Map::new()));
-        if !entry.is_object() {
-            *entry = Value::Object(serde_json::Map::new());
-        }
-        let a = entry.as_object_mut().unwrap();
-        match edit.bin.as_deref().map(str::trim) {
-            Some(b) if !b.is_empty() => {
-                a.insert("bin".to_string(), Value::from(b));
-            }
-            _ => {
-                a.remove("bin");
-            }
-        }
+        let bin = edit.bin.as_deref().map(str::trim).filter(|b| !b.is_empty());
         let args: Vec<Value> = edit
             .args
             .iter()
@@ -262,27 +291,54 @@ pub fn merge_edits(raw: &str, edits: &EditConfig) -> Result<String, String> {
             .filter(|s| !s.is_empty())
             .map(Value::from)
             .collect();
-        a.insert("args".to_string(), Value::Array(args));
+        // An all-empty edit for an agent the file doesn't mention writes nothing:
+        // this file is hand-edit-first, so saves must not accumulate empty stubs.
+        let has_entry = obj
+            .get("agents")
+            .and_then(Value::as_object)
+            .is_some_and(|m| m.contains_key(id.as_str()));
+        if bin.is_none() && args.is_empty() && !has_entry {
+            continue;
+        }
+        let agents_obj = obj
+            .entry("agents")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+            .unwrap();
+        let entry = agents_obj
+            .entry(id.clone())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(serde_json::Map::new());
+        }
+        let a = entry.as_object_mut().unwrap();
+        match bin {
+            Some(b) => {
+                a.insert("bin".to_string(), Value::from(b));
+            }
+            None => {
+                a.remove("bin");
+            }
+        }
+        if args.is_empty() {
+            a.remove("args");
+        } else {
+            a.insert("args".to_string(), Value::Array(args));
+        }
     }
 
     serde_json::to_string_pretty(&root).map_err(|_| "failed to serialize config".to_string())
 }
 
-/// Read the raw config for a save (guarded like `read_config_at`). Absent or
-/// blank/whitespace-only → `"{}"` (create-fresh). Symlink/non-regular/oversize → Err.
+/// Read the raw config for a save. Same guards as the read path (`read_guarded`)
+/// but fail-CLOSED: any guard trip is an `Err` so the save never writes. Absent or
+/// blank/whitespace-only → `"{}"` (create-fresh).
 pub fn read_config_raw(path: &Path) -> Result<String, String> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(_) => return Ok("{}".to_string()),
-    };
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("config.json must be a regular file.".to_string());
+    match read_guarded(path) {
+        Ok(None) => Ok("{}".to_string()),
+        Ok(Some(s)) => Ok(if s.trim().is_empty() { "{}".to_string() } else { s }),
+        Err(e) => Err(format!("config.json {}.", e.msg())),
     }
-    if meta.len() > MAX_BYTES {
-        return Err("config.json is too large.".to_string());
-    }
-    let s = std::fs::read_to_string(path).map_err(|_| "config.json is unreadable.".to_string())?;
-    Ok(if s.trim().is_empty() { "{}".to_string() } else { s })
 }
 
 /// Write `contents` to `path` atomically. Symlink-safe: a unique O_EXCL temp in
@@ -297,6 +353,14 @@ pub fn write_config_atomic(path: &Path, contents: &str) -> Result<(), String> {
         .create_new(true)
         .open(&tmp)
         .map_err(|e| format!("failed to create temp config: {e}"))?;
+    // The rename replaces the file's metadata too — carry over the user's mode
+    // (e.g. a hand-tightened 0600) instead of resetting it to the umask default.
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.is_file() {
+            let _ = f.set_permissions(meta.permissions());
+        }
+    }
     let res = f
         .write_all(contents.as_bytes())
         .and_then(|_| f.sync_all())
@@ -311,12 +375,18 @@ pub fn write_config_atomic(path: &Path, contents: &str) -> Result<(), String> {
 }
 
 /// Full save at a path (path-parameterized → tempfile-testable, no AppHandle):
-/// guarded read → merge → atomic write → re-read the merged terminal config.
+/// guarded read → merge → size cap → atomic write → re-read the merged terminal
+/// config. The cap keeps the invariant that a successful save yields an effective
+/// config: without it a save could write a file the read path refuses (defaults +
+/// discarded warning behind an "OK").
 pub fn save_at(path: &Path, edits: &EditConfig) -> Result<TerminalConfig, String> {
     let raw = read_config_raw(path)?;
     let merged = merge_edits(&raw, edits)?;
+    if merged.len() as u64 > MAX_BYTES {
+        return Err("config.json would exceed 64 KiB; shorten the args.".to_string());
+    }
     write_config_atomic(path, &merged)?;
-    let (cfg, _warning) = read_config_at(path);
+    let (cfg, _warning) = read_config_at(path); // cap above makes a warning here unreachable
     Ok(cfg.terminal)
 }
 
@@ -560,7 +630,11 @@ mod tests {
 
     #[test]
     fn save_at_writes_merged_and_preserves_theme_leaves_no_tmp() {
-        let p = tmp_path("save-ok.json");
+        // Own subdirectory: the shared OS temp dir sees other tests' (and killed
+        // runs') config.json.*.tmp files, which would make the leftover scan flaky.
+        let dir = std::env::temp_dir().join(format!("uaw-cfg-save-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.json");
         std::fs::write(&p, r##"{"terminal":{"theme":{"background":"#abcdef"}}}"##).unwrap();
         let tc = save_at(&p, &ed(18, &[("codex", Some("/c"), &["--a"])])).unwrap();
         assert_eq!(tc.font_size, 18);
@@ -568,17 +642,13 @@ mod tests {
         let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(on_disk["terminal"]["theme"]["background"], "#abcdef");
         assert_eq!(on_disk["agents"]["codex"]["bin"], "/c");
-        let leftovers: Vec<_> = std::fs::read_dir(p.parent().unwrap())
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| {
-                let name = e.file_name();
-                let name = name.to_string_lossy();
-                name.starts_with("config.json.") && name.ends_with(".tmp")
-            })
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
-        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -593,11 +663,83 @@ mod tests {
     }
 
     #[test]
-    fn save_at_absent_creates_fresh() {
+    fn save_at_absent_or_blank_creates_fresh() {
         let p = tmp_path("save-absent.json");
         let tc = save_at(&p, &ed(16, &[])).unwrap();
         assert_eq!(tc.font_size, 16);
         assert!(p.exists());
         let _ = std::fs::remove_file(&p);
+
+        let p = tmp_path("save-blank.json");
+        std::fs::write(&p, " \n\t").unwrap();
+        let tc = save_at(&p, &ed(17, &[])).unwrap();
+        assert_eq!(tc.font_size, 17);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn save_at_symlink_is_refused_and_target_untouched() {
+        let target = tmp_path("save-target.json");
+        std::fs::write(&target, r#"{"terminal":{"fontSize":20}}"#).unwrap();
+        let before = std::fs::read(&target).unwrap();
+        let link = tmp_path("save-link.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let r = save_at(&link, &ed(16, &[]));
+        assert!(r.unwrap_err().contains("regular file"));
+        assert_eq!(std::fs::read(&target).unwrap(), before);
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&target);
+    }
+
+    #[test]
+    fn save_at_oversize_raw_errors_and_leaves_file_unchanged() {
+        let p = tmp_path("save-big.json");
+        std::fs::write(&p, "x".repeat((MAX_BYTES + 1) as usize)).unwrap();
+        let before = std::fs::read(&p).unwrap();
+        let r = save_at(&p, &ed(16, &[]));
+        assert!(r.unwrap_err().contains("too large"));
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn save_at_oversize_merged_errors_and_leaves_file_unchanged() {
+        let p = tmp_path("save-grow.json");
+        std::fs::write(&p, "{}").unwrap();
+        let big = "x".repeat((MAX_BYTES + 1) as usize);
+        let r = save_at(&p, &ed(16, &[("codex", None, &[big.as_str()])]));
+        assert!(r.unwrap_err().contains("exceed"));
+        assert_eq!(std::fs::read(&p).unwrap(), b"{}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn save_at_preserves_file_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = tmp_path("save-mode.json");
+        std::fs::write(&p, "{}").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        save_at(&p, &ed(16, &[])).unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn merge_all_empty_edit_writes_no_stub_but_cleans_existing_entry() {
+        // No stub: an untouched form for an agent the file doesn't mention.
+        let v = merged("{}", &ed(13, &[("codex", None, &[]), ("gemini", Some("  "), &["", " "])]));
+        assert!(v.get("agents").is_none());
+        // Existing entry: bin/args cleared, unknown keys inside it preserved.
+        let v = merged(
+            r#"{"agents":{"codex":{"bin":"/old","args":["--x"],"extra":"keep"}}}"#,
+            &ed(13, &[("codex", None, &[])]),
+        );
+        assert!(v["agents"]["codex"].get("bin").is_none());
+        assert!(v["agents"]["codex"].get("args").is_none());
+        assert_eq!(v["agents"]["codex"]["extra"], "keep");
     }
 }

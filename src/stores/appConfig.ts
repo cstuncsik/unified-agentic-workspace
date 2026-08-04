@@ -56,7 +56,7 @@ export const useAppConfigStore = defineStore("appConfig", () => {
     return api.getConfigForEdit();
   }
 
-  async function save(edits: EditConfig): Promise<{ ok: boolean; error?: string }> {
+  async function save(edits: EditConfig): Promise<{ ok: true } | { ok: false; error: string }> {
     try {
       terminal.value = await api.saveConfig(edits);
       return { ok: true };

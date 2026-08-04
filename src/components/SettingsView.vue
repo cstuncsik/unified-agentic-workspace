@@ -7,36 +7,50 @@ import type { EditConfig } from "../types/appConfig";
 const appConfig = useAppConfigStore();
 const toast = useToast();
 
-const AGENTS = [
-  { id: "claude-code", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "gemini", label: "Gemini" },
-] as const;
+// Display names only — the id list itself comes from the backend response
+// (services/config.rs::PTY_AGENT_IDS via edit_view), so a new PTY adapter
+// shows up here without a frontend change. Unmapped ids fall back to the id.
+const LABELS: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  gemini: "Gemini",
+};
+const label = (id: string) => LABELS[id] ?? id;
 
+const agentIds = ref<string[]>([]);
 const bins = ref<Record<string, string>>({});
 const argsText = ref<Record<string, string>>({});
 const fontSize = ref(13);
 const submitting = ref(false);
 const loaded = ref(false);
+const loadError = ref<string | null>(null);
 
 onMounted(async () => {
-  const cfg = await appConfig.getForEdit();
-  for (const { id } of AGENTS) {
-    bins.value[id] = cfg.agents[id]?.bin ?? "";
-    argsText.value[id] = (cfg.agents[id]?.args ?? []).join("\n");
+  try {
+    const cfg = await appConfig.getForEdit();
+    agentIds.value = Object.keys(cfg.agents); // BTreeMap-sorted on the backend
+    for (const id of agentIds.value) {
+      bins.value[id] = cfg.agents[id]?.bin ?? "";
+      argsText.value[id] = (cfg.agents[id]?.args ?? []).join("\n");
+    }
+    fontSize.value = cfg.fontSize;
+    if (cfg.warning) toast.error(cfg.warning);
+    loaded.value = true;
+  } catch (e) {
+    // Keep the form hidden: showing empty fields here would let a Save wipe
+    // the real config the load failed to fetch.
+    loadError.value = String(e);
+    toast.error(String(e));
   }
-  fontSize.value = cfg.fontSize;
-  if (cfg.warning) toast.error(cfg.warning);
-  loaded.value = true;
 });
 
 async function save() {
-  if (!Number.isFinite(fontSize.value)) {
+  if (!Number.isInteger(fontSize.value) || fontSize.value < 6 || fontSize.value > 72) {
     toast.error("Font size must be 6–72.");
     return;
   }
   const edits: EditConfig = { agents: {}, fontSize: fontSize.value };
-  for (const { id } of AGENTS) {
+  for (const id of agentIds.value) {
     const bin = bins.value[id]?.trim();
     edits.agents[id] = {
       bin: bin ? bin : null,
@@ -50,36 +64,45 @@ async function save() {
   const res = await appConfig.save(edits);
   submitting.value = false;
   if (res.ok) toast.success("Settings saved.");
-  else toast.error(res.error ?? "Save failed.");
+  else toast.error(res.error);
 }
 </script>
 
 <template>
   <section data-testid="settings-view">
+    <!-- h1 (not the views' h2): Settings renders outside the workspace header,
+         so this is the page's only heading. -->
     <h1 class="view-title">Settings</h1>
-    <p v-if="!loaded" class="muted">Loading settings…</p>
+    <p v-if="loadError" class="error">{{ loadError }}</p>
+    <p v-else-if="!loaded" class="muted">Loading settings…</p>
     <form v-else class="settings" @submit.prevent="save">
-      <fieldset v-for="agent in AGENTS" :key="agent.id" class="settings__agent">
-        <legend>{{ agent.label }}</legend>
+      <fieldset v-for="id in agentIds" :key="id" class="settings__agent">
+        <legend>{{ label(id) }}</legend>
         <label class="settings__field">
           <span>Binary</span>
           <input
-            v-model="bins[agent.id]"
+            v-model="bins[id]"
             class="re-input"
             type="text"
-            :placeholder="agent.id"
-            :aria-label="`${agent.label} binary`"
-            :data-testid="`bin-${agent.id}`"
+            spellcheck="false"
+            autocorrect="off"
+            autocapitalize="off"
+            :placeholder="id"
+            :aria-label="`${label(id)} binary`"
+            :data-testid="`bin-${id}`"
           />
         </label>
         <label class="settings__field">
           <span>Args (one per line)</span>
           <textarea
-            v-model="argsText[agent.id]"
-            class="re-input"
+            v-model="argsText[id]"
+            class="re-textarea"
             rows="3"
-            :aria-label="`${agent.label} args`"
-            :data-testid="`args-${agent.id}`"
+            spellcheck="false"
+            autocorrect="off"
+            autocapitalize="off"
+            :aria-label="`${label(id)} args`"
+            :data-testid="`args-${id}`"
           ></textarea>
         </label>
       </fieldset>
@@ -115,6 +138,12 @@ async function save() {
 .view-title {
   margin: 0 0 0.25rem;
   font-size: 1.2rem;
+}
+.muted {
+  color: var(--re-color-text-muted);
+}
+.error {
+  color: var(--re-color-danger-text);
 }
 .settings {
   display: flex;
