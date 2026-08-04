@@ -1,0 +1,25 @@
+src-tauri/tauri.conf.json
+  s_1c87cde98da67c::t_f35fc5da55cda8 4
+package.json
+  s_1c87cde98da67c::t_f35fc5da55cda8 4
+src-tauri/Cargo.toml
+  s_1c87cde98da67c::t_f35fc5da55cda8 3
+src-tauri/Cargo.lock
+  s_1c87cde98da67c::t_d9d1ee2afff48d 4720
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.20",
+  "base_commit_sha": "ed64e63f08e624f174ef5982e4f7f2ed9ff282ac",
+  "prompts": {},
+  "sessions": {
+    "s_1c87cde98da67c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a21bf4c-dc43-4544-9869-aa2616cfc682",
+        "model": "claude-fable-5"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
