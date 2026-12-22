@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import ChatUsage from "./ChatUsage.vue";
+import type { Usage } from "../types/chat";
 import { X } from "@lucide/vue";
 import { hint, shortcuts } from "../shortcuts";
 
-const props = defineProps<{ draft: string }>();
+const props = defineProps<{ draft: string; usage?: Usage }>();
 defineEmits<{ close: [] }>();
 const words = computed(() => props.draft.match(/\S+/gu)?.length ?? 0);
 const characters = computed(() => Array.from(props.draft).length);
@@ -37,12 +39,25 @@ defineExpose({ focus: () => close.value?.focus() });
         <dd>{{ characters }}</dd>
       </div>
     </dl>
-    <p>
-      Drafts stay in this window until you start a new chat or quit. You’ll be able to connect a
-      model and send messages in UAW 0.3.
-    </p>
+    <p>Drafts stay in this window until you switch chats or quit.</p>
+    <template v-if="usage">
+      <h3>Conversation usage</h3>
+      <ChatUsage :usage="usage" total />
+      <p>
+        Totals include earlier variants and partial replies. Cost estimates may differ from your
+        bill.
+      </p>
+    </template>
     <h3>Keyboard shortcuts</h3>
     <dl>
+      <div>
+        <dt>Send message</dt>
+        <dd><kbd>Enter</kbd></dd>
+      </div>
+      <div>
+        <dt>New line</dt>
+        <dd><kbd>Shift+Enter</kbd></dd>
+      </div>
       <div v-for="(item, id) in shortcuts" :key="id">
         <dt>{{ item.label }}</dt>
         <dd>

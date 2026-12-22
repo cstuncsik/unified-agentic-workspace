@@ -1,0 +1,342 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { Check, ChevronLeft, ChevronRight, Copy, Pencil, RotateCcw } from "@lucide/vue";
+import { useChatStore } from "../stores/chat";
+import { providerLabel } from "../stores/providers";
+import type { Turn } from "../types/chat";
+import { renderMarkdown } from "../utils/markdown";
+import ChatUsage from "./ChatUsage.vue";
+
+const props = defineProps<{ turn: Turn }>();
+const chat = useChatStore();
+const text = computed(() => props.turn.text);
+const html = computed(() => renderMarkdown(text.value, true));
+const index = computed(() => props.turn.variants.indexOf(props.turn.runId));
+const active = computed(() => chat.active === props.turn.runId);
+const status = computed(() =>
+  chat.recoveryError && (props.turn.status === "streaming" || props.turn.status === "pending")
+    ? "interrupted"
+    : props.turn.status,
+);
+const retry = computed(() =>
+  status.value !== "completed" ? "Retry response" : "Regenerate response",
+);
+const copied = ref("");
+const copyError = ref(false);
+
+async function copy(text: string, part: string) {
+  copyError.value = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    copied.value = part;
+    setTimeout(() => (copied.value = ""), 1800);
+  } catch {
+    copyError.value = true;
+  }
+}
+
+async function copyCode(event: MouseEvent) {
+  const button = event.target;
+  if (!(button instanceof HTMLButtonElement)) return;
+  const code = button.closest(".code-block")?.querySelector("code");
+  if (!code) return;
+  await copy(code.textContent ?? "", "code");
+  if (copyError.value) return;
+  button.textContent = "Copied";
+  setTimeout(() => (button.textContent = "Copy code"), 1800);
+}
+</script>
+
+<template>
+  <article :data-status="status">
+    <section aria-label="You" class="user">
+      <div class="prompt">{{ turn.prompt }}</div>
+      <div class="actions">
+        <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Copy message"
+          title="Copy message"
+          @click="copy(turn.prompt, 'prompt')"
+        >
+          <Check v-if="copied === 'prompt'" :size="15" /><Copy v-else :size="15" />
+        </button>
+        <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Edit message"
+          title="Edit message"
+          :disabled="!chat.canRun || Boolean(chat.editing)"
+          @click="chat.edit(turn)"
+        >
+          <Pencil :size="15" />
+        </button>
+      </div>
+    </section>
+    <section aria-label="Assistant" class="assistant">
+      <header :title="turn.endpoint">
+        <img src="/uaw.svg" width="21" height="21" alt="" />
+        <strong>{{ turn.model }}</strong>
+        <span>{{ providerLabel(turn.provider) }} · {{ turn.accountName }}</span>
+        <span v-if="turn.reasoning">· {{ turn.reasoning }} reasoning</span>
+      </header>
+      <!-- All model markup, including highlighted code, goes through renderMarkdown. -->
+      <div v-if="turn.text" class="reply" v-html="html" @click="copyCode"></div>
+      <p v-if="active" class="stream" role="status">
+        <span aria-hidden="true"></span
+        >{{ turn.status === "pending" ? "Waiting for reply…" : "Responding…" }}
+      </p>
+      <p v-else-if="status !== 'completed'" role="status" class="state">
+        {{
+          status === "stopped"
+            ? "Stopped"
+            : status === "interrupted"
+              ? "Interrupted"
+              : "Reply failed"
+        }}
+      </p>
+      <p v-if="turn.error" role="alert">{{ turn.error }}</p>
+      <footer v-if="!active">
+        <div class="actions">
+          <div
+            v-if="turn.variants.length > 1"
+            role="group"
+            aria-label="Response variants"
+            class="variants"
+          >
+            <button
+              class="re-button icon"
+              data-variant="ghost"
+              aria-label="Previous variant"
+              title="Previous variant"
+              :disabled="!chat.canRun || Boolean(chat.editing) || index === 0"
+              @click="chat.selectVariant(turn.variants[index - 1])"
+            >
+              <ChevronLeft :size="16" />
+            </button>
+            <span aria-live="polite">{{ index + 1 }} of {{ turn.variants.length }}</span>
+            <button
+              class="re-button icon"
+              data-variant="ghost"
+              aria-label="Next variant"
+              title="Next variant"
+              :disabled="
+                !chat.canRun || Boolean(chat.editing) || index === turn.variants.length - 1
+              "
+              @click="chat.selectVariant(turn.variants[index + 1])"
+            >
+              <ChevronRight :size="16" />
+            </button>
+          </div>
+          <button
+            v-if="turn.text"
+            class="re-button icon"
+            data-variant="ghost"
+            aria-label="Copy response"
+            title="Copy response"
+            @click="copy(turn.text, 'reply')"
+          >
+            <Check v-if="copied === 'reply'" :size="15" /><Copy v-else :size="15" />
+          </button>
+          <button
+            class="re-button icon"
+            data-variant="ghost"
+            :aria-label="retry"
+            :title="chat.selected ? retry + ' with ' + chat.selected.model : 'Select a model first'"
+            :disabled="!chat.canRun || Boolean(chat.editing) || !chat.selected"
+            @click="chat.submit(turn)"
+          >
+            <RotateCcw :size="15" />
+          </button>
+        </div>
+        <ChatUsage :usage="turn.usage" />
+      </footer>
+      <p v-if="copyError" role="alert">
+        Clipboard unavailable. Select the text to copy it manually.
+      </p>
+    </section>
+  </article>
+</template>
+
+<style scoped>
+article {
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.65;
+}
+article + article {
+  margin-top: 24px;
+}
+.user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-bottom: 14px;
+}
+.prompt {
+  white-space: pre-wrap;
+  max-width: 87%;
+  padding: 11px 17px;
+  border-radius: 18px;
+  background: var(--re-color-bg-muted);
+}
+header,
+footer,
+.actions,
+.variants,
+.stream {
+  display: flex;
+  align-items: center;
+}
+header,
+footer {
+  flex-wrap: wrap;
+  gap: 4px 9px;
+}
+header {
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+header strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+header span,
+footer,
+.state {
+  color: var(--re-color-text-muted);
+  font-size: 12px;
+}
+footer {
+  align-items: baseline;
+  margin: 8px 0 0 -6px;
+}
+.actions {
+  margin-top: 2px;
+}
+.actions button {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.variants {
+  font-variant-numeric: tabular-nums;
+  gap: 2px;
+}
+.stream,
+.state,
+[role="alert"] {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.stream {
+  color: var(--accent);
+  gap: 8px;
+}
+.stream span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes pulse {
+  to {
+    opacity: 0.3;
+  }
+}
+[role="alert"] {
+  color: var(--re-color-danger-text);
+}
+.reply :deep(:is(p, ul, ol, blockquote, table, pre, .code-block) + *) {
+  margin-top: 0.85em;
+}
+.reply :deep(:is(h1, h2, h3, h4)) {
+  font-size: 1.12em;
+  letter-spacing: -0.02em;
+  margin-bottom: 0.35em;
+}
+.reply :deep(h1) {
+  font-size: 1.32em;
+}
+.reply :deep(:is(ol, ul)) {
+  padding-inline-start: 1.5em;
+  margin-block: 0.5em;
+}
+.reply :deep(a) {
+  color: var(--accent);
+}
+.reply :deep(blockquote) {
+  padding-left: 1em;
+  border-left: 3px solid var(--re-color-border-strong);
+  color: var(--re-color-text-muted);
+}
+.reply :deep(table) {
+  display: block;
+  overflow-x: auto;
+  white-space: nowrap;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.reply :deep(:is(td, th)) {
+  padding: 6px 12px;
+  border: 1px solid var(--re-color-border);
+}
+.reply :deep(code) {
+  font:
+    0.9em/1.6 ui-monospace,
+    monospace;
+}
+.reply :deep(:not(pre) > code) {
+  background: var(--re-color-bg-muted);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+.reply :deep(.code-block),
+.reply :deep(pre) {
+  border-radius: 12px;
+  border: 1px solid var(--re-color-border);
+  background: var(--re-color-bg-subtle);
+}
+.reply :deep(pre) {
+  margin: 0;
+  overflow: auto;
+  padding: 14px 16px;
+}
+.reply :deep(.code-block pre) {
+  border: none;
+}
+.reply :deep(.code-block > div) {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  font: 500 12px var(--re-font-sans);
+  padding: 6px 10px 6px 16px;
+  border-bottom: 1px solid var(--re-color-border);
+  color: var(--re-color-text-muted);
+}
+.reply :deep(.code-block button) {
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 5px 7px;
+  flex: none;
+}
+.reply :deep(.code-block button:hover) {
+  background: var(--re-color-bg-muted);
+}
+.reply :deep(:is(.hljs-keyword, .hljs-attr, .hljs-tag, .hljs-built_in)) {
+  color: light-dark(#833bad, #c39efa);
+}
+.reply :deep(:is(.hljs-title, .hljs-number, .hljs-literal)) {
+  color: light-dark(#1658ad, #75b5ff);
+}
+.reply :deep(:is(.hljs-string, .hljs-regexp)) {
+  color: light-dark(#08715e, #79d9af);
+}
+.reply :deep(.hljs-comment) {
+  color: var(--re-color-text-muted);
+  font-style: italic;
+}
+</style>

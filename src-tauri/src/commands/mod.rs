@@ -2,6 +2,8 @@
 // endpoints. In tests the generated commands have no Tauri invoke handler.
 #![cfg_attr(test, allow(dead_code))]
 
+pub mod accounts;
+pub mod chat;
 pub mod config;
 
 #[cfg(test)]

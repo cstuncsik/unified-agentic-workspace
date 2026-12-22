@@ -115,19 +115,47 @@ impl Profile {
     }
 }
 
+// Explicitly unlock on a normal shutdown. On Unix a concurrent fork can
+// hold the file description until exec, even when O_CLOEXEC is set.
+struct DesktopWriter(fs::File);
+
+impl Drop for DesktopWriter {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub struct Engine {
     profile: Profile,
-    // Keep one connection open per process. Conversation queries start in 0.3.
-    _db: Mutex<Connection>,
+    pub(crate) db: Mutex<Connection>,
+    pub(crate) accounts_lock: Mutex<()>,
+    pub(crate) active: crate::chat::ActiveRuns,
+    _writer: DesktopWriter,
 }
 
 impl Engine {
     pub fn open(mut profile: Profile) -> Result<Self, Box<dyn std::error::Error>> {
         profile.prepare()?;
-        let db = db::open(&profile.database())?;
+        // Only the desktop owns live runs in 0.3. A second launch must not
+        // recover the first process's in-flight requests as interrupted.
+        let writer = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(profile.root.join("desktop.lock"))?;
+        writer
+            .try_lock()
+            .map_err(|_| "This UAW profile is already open.")?;
+        let writer = DesktopWriter(writer);
+        let mut db = db::open(&profile.database())?;
+        crate::chat::recover(&mut db)?;
         Ok(Self {
             profile,
-            _db: Mutex::new(db),
+            db: Mutex::new(db),
+            accounts_lock: Mutex::new(()),
+            active: Default::default(),
+            _writer: writer,
         })
     }
 

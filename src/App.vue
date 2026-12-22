@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { PanelLeft, PanelRight, SquarePen } from "@lucide/vue";
+import { useChatStore } from "./stores/chat";
+import { storeToRefs } from "pinia";
+import DestinationReview from "./components/DestinationReview.vue";
 import ChatSidebar from "./components/ChatSidebar.vue";
 import ChatComposer from "./components/ChatComposer.vue";
 import ChatDetails from "./components/ChatDetails.vue";
@@ -10,7 +13,10 @@ import SettingsView from "./components/SettingsView.vue";
 import { useConfirm } from "./composables/useConfirm";
 import { hint, shortcutFor } from "./shortcuts";
 
-const draft = ref("");
+const ChatTranscript = defineAsyncComponent(() => import("./components/ChatTranscript.vue"));
+const chat = useChatStore();
+const { draft } = storeToRefs(chat);
+const providerSettings = ref(false);
 const settingsOpen = ref(false);
 const detailsOpen = ref(false);
 const screenWidth = ref(window.innerWidth);
@@ -33,6 +39,13 @@ const { confirm, open: confirming } = useConfirm();
 function resize() {
   screenWidth.value = window.innerWidth;
 }
+watch(
+  () => chat.pending,
+  (pending) => {
+    if (!pending) composer.value?.focus();
+  },
+  { flush: "post" },
+);
 watch(compact, (small) => {
   sidebarOpen.value = !small;
 });
@@ -53,29 +66,48 @@ async function toggleDetails() {
   else detailsButton.value?.focus();
 }
 
-function openSettings() {
+function openSettings(providers = false) {
+  providerSettings.value = providers;
   settingsOpen.value = true;
 }
 
-async function newChat() {
+async function navigate(id?: string) {
+  if (chat.busy) return;
+  if (id && id === chat.current?.id) {
+    if (sidebarDrawer.value) await toggleSidebar();
+    return;
+  }
   if (
-    draft.value &&
-    !(await confirm("Starting a new chat clears your current draft.", "Discard draft?", "Discard"))
+    (draft.value || chat.editing) &&
+    !(await confirm("Switching chats clears your current draft.", "Discard draft?", "Discard"))
   )
     return;
-  draft.value = "";
+  await chat.open(id);
   if (sidebarDrawer.value) sidebarOpen.value = false;
   if (detailsDrawer.value) detailsOpen.value = false;
   await nextTick();
   composer.value?.focus();
 }
 
-const actions = { newChat, sidebar: toggleSidebar, context: toggleDetails, settings: openSettings };
+const actions = {
+  newChat: navigate,
+  sidebar: toggleSidebar,
+  context: toggleDetails,
+  settings: openSettings,
+};
 function handleKey(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.isComposing || confirming.value || settingsOpen.value) return;
+  if (
+    chat.pending ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    confirming.value ||
+    settingsOpen.value
+  )
+    return;
   if (event.key === "Escape") {
     if (detailsOpen.value) void toggleDetails();
     else if (sidebarDrawer.value) void toggleSidebar();
+    else if (chat.editing && !chat.busy) chat.cancelEdit();
     return;
   }
   const shortcut = shortcutFor(event);
@@ -85,6 +117,7 @@ function handleKey(event: KeyboardEvent) {
   }
 }
 onMounted(() => {
+  void chat.initialize();
   window.addEventListener("resize", resize);
   window.addEventListener("keydown", handleKey);
 });
@@ -106,7 +139,12 @@ onUnmounted(() => {
       :inert="detailsDrawer || undefined"
       :style="{ width: sidebarWidth + 'px' }"
     >
-      <ChatSidebar @collapse="toggleSidebar" @settings="openSettings" @new-chat="newChat" />
+      <ChatSidebar
+        @collapse="toggleSidebar"
+        @settings="openSettings"
+        @new-chat="navigate()"
+        @open="navigate"
+      />
       <PaneDivider
         v-if="!sidebarDrawer"
         v-model="sidebarWidth"
@@ -134,11 +172,13 @@ onUnmounted(() => {
             data-variant="ghost"
             aria-label="New chat"
             :title="`New chat (${hint('newChat')})`"
-            @click="newChat"
+            :disabled="chat.busy"
+            @click="navigate()"
           >
             <SquarePen :size="18" />
           </button>
         </template>
+        <span v-if="chat.current" class="preview">{{ chat.current.turns[0]?.prompt }}</span>
         <button
           v-if="!detailsOpen"
           ref="detailsButton"
@@ -151,8 +191,9 @@ onUnmounted(() => {
           <PanelRight :size="19" />
         </button>
       </header>
-      <div class="conversation">
-        <ChatComposer ref="composer" v-model="draft" />
+      <div class="conversation" :class="{ started: chat.current }">
+        <ChatTranscript v-if="chat.current" :conversation="chat.current" />
+        <ChatComposer ref="composer" v-model="draft" @providers="openSettings(true)" />
       </div>
     </main>
     <div
@@ -176,9 +217,20 @@ onUnmounted(() => {
         :max="340"
         label="Chat details width"
       />
-      <ChatDetails ref="details" :draft="draft" @close="toggleDetails" />
+      <ChatDetails
+        ref="details"
+        :draft="draft"
+        :usage="chat.current?.usage"
+        @close="toggleDetails"
+      />
     </aside>
-    <SettingsView v-if="settingsOpen" @close="settingsOpen = false" />
+    <DestinationReview
+      v-if="chat.pending"
+      :review="chat.pending.review"
+      @cancel="chat.pending = null"
+      @approve="chat.approve"
+    />
+    <SettingsView v-if="settingsOpen" :providers="providerSettings" @close="settingsOpen = false" />
     <ConfirmDialog />
   </div>
 </template>
@@ -228,6 +280,14 @@ header {
   padding: 0 16px;
   gap: 2px;
 }
+.preview {
+  font-size: 14px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-inline: 10px;
+}
 header [aria-label="Open chat details"] {
   margin-left: auto;
 }
@@ -236,7 +296,10 @@ header [aria-label="Open chat details"] {
   display: flex;
   flex-direction: column;
   padding-inline: clamp(18px, 4vw, 48px);
-  overflow: auto;
+  overflow: hidden auto;
   container-type: inline-size;
+}
+.conversation.started {
+  min-height: 0;
 }
 </style>

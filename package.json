@@ -1,7 +1,7 @@
 {
   "name": "uaw",
   "private": true,
-  "version": "0.2.0-dev.0",
+  "version": "0.3.0-dev.0",
   "type": "module",
   "packageManager": "pnpm@11.3.0",
   "scripts": {
@@ -16,7 +16,7 @@
     "e2e": "wdio run wdio.conf.ts",
     "e2e:build": "tauri build --debug --no-bundle",
     "e2e:typecheck": "tsc -p tsconfig.e2e.json",
-    "e2e:docker": "docker build -f Dockerfile.e2e -t uaw-e2e . && docker run --rm uaw-e2e",
+    "e2e:docker": "docker build -f Dockerfile.e2e -t uaw-e2e . && docker run --rm --network none uaw-e2e",
     "sidecar:install": "npm ci --ignore-scripts --omit=optional --prefix sidecar/claude-agent-sdk",
     "bundle": "pnpm tauri build"
   },
@@ -31,6 +31,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "dompurify": "^3.4.11",
+    "highlight.js": "^11.13.0",
     "markdown-it": "^14.2.0",
     "pinia": "^2.2.6",
     "vue": "^3.5.13"

@@ -1,12 +1,13 @@
-//! Only Settings crosses the IPC boundary in 0.2. Legacy integrations remain
-//! available to their regression suites without joining the application boot path.
-
+//! Desktop adapters. Legacy coding integrations stay outside the application boot path.
+mod accounts;
+mod chat;
 mod commands;
 mod db;
 pub mod engine;
 #[cfg(test)]
 #[allow(dead_code)]
 mod models;
+mod providers;
 mod services;
 mod util;
 
@@ -21,6 +22,17 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::accounts::list_accounts,
+            commands::accounts::save_account,
+            commands::accounts::remove_account,
+            commands::accounts::refresh_models,
+            commands::chat::list_chats,
+            commands::chat::load_chat,
+            commands::chat::select_variant,
+            commands::chat::prepare_chat,
+            commands::chat::send_chat,
+            commands::chat::stop_chat,
+            commands::chat::reasoning_options,
             commands::config::get_app_config,
             commands::config::get_config_for_edit,
             commands::config::save_config,

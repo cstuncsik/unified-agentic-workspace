@@ -1,9 +1,33 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref } from "vue";
-import { ArrowUp, CodeXml, Feather, Lightbulb, ListChecks, PenLine, Telescope } from "@lucide/vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  ArrowUp,
+  Brain,
+  ChevronDown,
+  CodeXml,
+  Settings2,
+  Square,
+  X,
+  Lightbulb,
+  ListChecks,
+  PenLine,
+  Telescope,
+} from "@lucide/vue";
 import { enhanceAutosize } from "@relements/core/behaviors/autosize";
 
+import { useChatStore } from "../stores/chat";
+import { providerLabel } from "../stores/providers";
+
+const chat = useChatStore();
+defineEmits<{ providers: [] }>();
 const draft = defineModel<string>({ required: true });
+const canSend = computed(() => chat.canRun && Boolean(chat.selected && draft.value.trim()));
+const destination = computed(() => {
+  const account = chat.selected?.account;
+  return account
+    ? `${providerLabel(account.provider)} · ${account.endpoint} · ${account.name}`
+    : "";
+});
 const input = ref<HTMLTextAreaElement>();
 const starters = [
   { label: "Brainstorm", icon: Lightbulb, text: "Help me brainstorm ideas for ", color: "amber" },
@@ -31,33 +55,151 @@ async function start(text: string) {
   await nextTick();
   focus();
 }
+watch(
+  () => chat.editing,
+  async () => {
+    await nextTick();
+    focus();
+  },
+);
+watch(draft, (value) => {
+  if (!value) input.value?.style.removeProperty("height");
+});
+
+function submit() {
+  if (!canSend.value) return;
+  void chat.submit();
+  focus();
+}
+function enter(event: KeyboardEvent) {
+  if (event.shiftKey || event.isComposing || !canSend.value) return;
+  event.preventDefault();
+  if (!event.repeat) submit();
+}
+
 defineExpose({ focus });
 </script>
 
 <template>
-  <div class="welcome">
-    <h1><img src="/uaw.svg" width="46" height="46" alt="" />What’s on your mind?</h1>
+  <div class="composer-wrap" :class="{ welcome: !chat.current }">
+    <h1 v-if="!chat.current">
+      <img src="/uaw.svg" width="46" height="46" alt="" />What’s on your mind?
+    </h1>
+    <div v-if="chat.recoveryError" class="notice error" role="alert">
+      {{ chat.recoveryError }}
+      <button
+        class="re-button"
+        data-variant="secondary"
+        :disabled="chat.busy"
+        @click="chat.reconnect()"
+      >
+        Reload chat
+      </button>
+    </div>
+    <div v-else-if="chat.error" class="notice error" role="alert">
+      {{ chat.error }}
+      <button
+        aria-label="Dismiss error"
+        class="re-button icon"
+        data-variant="ghost"
+        @click="chat.error = ''"
+      >
+        <X :size="16" />
+      </button>
+    </div>
     <div class="composer">
+      <div v-if="chat.editing" class="notice">
+        Editing a message · The original will stay available.
+        <button
+          class="re-button"
+          data-variant="ghost"
+          :disabled="chat.busy"
+          @click="chat.cancelEdit()"
+        >
+          Cancel edit
+        </button>
+      </div>
       <textarea
         ref="input"
         v-model="draft"
         class="re-textarea"
         data-autosize
-        rows="2"
+        :rows="chat.current ? 1 : 2"
         aria-label="Message"
-        aria-describedby="draft-notice"
+        :readonly="chat.busy && !chat.active"
+        :aria-describedby="chat.selected ? 'destination' : undefined"
+        @keydown.enter="enter"
         placeholder="Write a message…"
       />
       <div class="actions">
-        <span id="draft-notice" title="Sending messages will be available in UAW 0.3">
-          <Feather :size="16" /> Draft only
-        </span>
-        <button class="re-button send" data-variant="brand" disabled aria-label="Send message">
+        <button
+          v-if="!chat.models.length"
+          class="re-button connect"
+          data-variant="ghost"
+          aria-label="Connect a provider"
+          @click="$emit('providers')"
+        >
+          <Settings2 :size="16" /> Connect a provider
+        </button>
+        <template v-else>
+          <label class="choice model" :title="destination || 'Choose a model and account'">
+            <span aria-hidden="true">{{
+              chat.selected
+                ? chat.selected.model + " · " + chat.selected.account.name
+                : "Choose a model"
+            }}</span>
+            <select
+              :value="chat.selected ? chat.selection : ''"
+              :disabled="chat.busy"
+              aria-label="Chat model"
+              @change="chat.selection = ($event.target as HTMLSelectElement).value"
+            >
+              <option disabled value="">Choose a model</option>
+              <option v-for="item in chat.models" :key="item.key" :value="item.key">
+                {{ item.model }} · {{ item.account.name }}
+              </option>
+            </select>
+            <ChevronDown :size="15" />
+          </label>
+          <label v-if="chat.efforts.length" class="choice reasoning" title="Reasoning effort">
+            <Brain :size="15" />
+            <select v-model="chat.reasoning" aria-label="Reasoning effort" :disabled="chat.busy">
+              <option :value="null">Default</option>
+              <option v-for="option in chat.efforts" :key="option" :value="option">
+                {{ option }}
+              </option>
+            </select>
+            <ChevronDown :size="15" />
+          </label>
+        </template>
+        <button
+          v-if="chat.active"
+          class="re-button send"
+          data-variant="brand"
+          aria-label="Stop response"
+          title="Stop response"
+          :disabled="chat.stopping"
+          @click="chat.stop()"
+        >
+          <Square :size="14" fill="currentColor" />
+        </button>
+        <button
+          v-else
+          class="re-button send"
+          data-variant="brand"
+          :disabled="!canSend"
+          aria-label="Send message"
+          title="Send message (Enter)"
+          @click="submit"
+        >
           <ArrowUp :size="19" />
         </button>
       </div>
     </div>
-    <div v-if="!draft" class="starters" role="group" aria-label="Start a draft">
+    <p v-if="chat.selected" id="destination" class="destination" :title="destination">
+      {{ destination }}
+    </p>
+    <div v-if="!draft && !chat.current" class="starters" role="group" aria-label="Start a draft">
       <button
         v-for="item in starters"
         :key="item.label"
@@ -68,13 +210,20 @@ defineExpose({ focus });
         <component :is="item.icon" :size="16" :class="item.color" />{{ item.label }}
       </button>
     </div>
-    <p v-else class="note">Your draft clears when you close this window.</p>
+    <p v-else-if="!chat.current && !chat.selected" class="note">
+      Your draft clears when you close this window.
+    </p>
   </div>
 </template>
 
 <style scoped>
+.composer-wrap {
+  margin: 0 auto;
+  width: min(100%, 720px);
+  padding: 10px 0 18px;
+}
 .welcome {
-  width: min(100%, 680px);
+  max-width: 680px;
   margin: auto;
   padding: 24px 0 calc(76px + 6vh);
 }
@@ -129,19 +278,109 @@ h1 img {
   opacity: 1;
 }
 .actions,
-.actions span,
+.choice,
 .starters {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .actions {
-  justify-content: space-between;
-  margin: 9px 0 0 6px;
+  margin: 9px 0 0;
   color: var(--re-color-text-muted);
   font-size: 13px;
 }
+.composer-wrap:not(.welcome) .re-textarea {
+  min-block-size: 32px;
+  --re-autosize-max-block-size: min(22vh, 180px);
+}
+.choice {
+  position: relative;
+  min-width: 0;
+  border-radius: 8px;
+}
+.choice:hover,
+.choice:focus-within {
+  background: var(--re-color-bg-muted);
+}
+.choice svg {
+  pointer-events: none;
+  position: absolute;
+  right: 5px;
+}
+.choice svg:first-child {
+  left: 6px;
+}
+.choice select {
+  padding: 6px 25px 6px 7px;
+  border: none;
+  appearance: none;
+  background: transparent;
+  text-overflow: ellipsis;
+  min-width: 0;
+  width: 100%;
+  border-radius: inherit;
+  color: var(--re-color-text);
+  font: 500 13px var(--re-font-sans);
+  cursor: pointer;
+}
+.model span {
+  display: block;
+  padding: 6px 31px 6px 7px;
+  visibility: hidden;
+  white-space: nowrap;
+  overflow: hidden;
+  font: 500 13px var(--re-font-sans);
+}
+.model select {
+  position: absolute;
+  inset: 0;
+}
+.choice option {
+  background: var(--re-color-surface);
+}
+.reasoning {
+  flex: none;
+}
+.reasoning select {
+  color: var(--re-color-text-muted);
+  padding-left: 25px;
+  text-transform: capitalize;
+}
+.connect {
+  color: var(--accent);
+  font-size: 13px;
+  padding-inline: 7px;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px 8px;
+  font-size: 13px;
+  color: var(--re-color-text-muted);
+  overflow-wrap: anywhere;
+}
+.notice button {
+  padding-inline: 6px;
+  height: 27px;
+  font-size: inherit;
+}
+.error {
+  color: var(--re-color-danger-text);
+}
+.destination {
+  margin: 8px 10px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-size: 12px;
+  color: var(--re-color-text-muted);
+}
 .send {
+  flex: none;
+  margin-left: auto;
   border-radius: 12px;
   padding: 0;
   width: 36px;

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { Folder, PanelLeft, Plus, Search, Settings2, Shapes, Clock3 } from "@lucide/vue";
+import { useChatStore } from "../stores/chat";
 import { hint } from "../shortcuts";
 
-defineEmits<{ collapse: []; newChat: []; settings: [] }>();
+defineEmits<{ collapse: []; newChat: []; open: [id: string]; settings: [] }>();
+const chat = useChatStore();
 const planned = [
   { label: "Search chats", icon: Search },
   { label: "Projects", icon: Folder },
@@ -30,7 +32,8 @@ const planned = [
       <button
         class="re-button new"
         data-variant="ghost"
-        aria-current="page"
+        :aria-current="chat.current ? undefined : 'page'"
+        :disabled="chat.busy"
         @click="$emit('newChat')"
       >
         <Plus :size="19" /> New chat <kbd aria-hidden="true">{{ hint("newChat") }}</kbd>
@@ -49,7 +52,22 @@ const planned = [
       <h2>Starred</h2>
       <p>No starred chats</p>
       <h2>Recents</h2>
-      <p>No chats yet</p>
+      <div v-if="chat.recents.length" class="recents">
+        <button
+          v-for="recent in chat.recents"
+          :key="recent.id"
+          class="re-button"
+          data-variant="ghost"
+          data-testid="recent-chat"
+          :aria-current="chat.current?.id === recent.id ? 'page' : undefined"
+          :disabled="chat.busy"
+          :title="recent.preview"
+          @click="$emit('open', recent.id)"
+        >
+          <span>{{ recent.preview }}</span>
+        </button>
+      </div>
+      <p v-else>No chats yet</p>
     </section>
     <footer>
       <button class="re-button" data-variant="ghost" @click="$emit('settings')">
@@ -94,14 +112,35 @@ header button,
 kbd {
   margin-left: auto;
 }
-.new,
-.new:hover {
+.new {
+  margin-bottom: 5px;
+}
+.recents {
+  margin: 0 -12px;
+  display: grid;
+  gap: 2px;
+}
+.recents button {
+  min-width: 0;
+  justify-content: flex-start;
+  padding-inline: 12px;
+  height: 36px;
+  font-size: 13px;
+  font-weight: 450;
+}
+.recents [aria-current="page"]:disabled {
+  opacity: 1;
+}
+.recents span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[aria-current="page"] {
   color: var(--accent);
   background: var(--active);
   font-weight: 600;
-  margin-bottom: 5px;
 }
-.new:hover {
+[aria-current="page"]:hover {
   background: color-mix(in srgb, var(--accent) 21%, transparent);
 }
 .new kbd {
@@ -119,6 +158,8 @@ kbd {
 }
 section {
   padding-inline: 14px;
+  min-height: 0;
+  overflow: auto;
 }
 h2 {
   font-size: 12px;

@@ -1,203 +1,253 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
-import { useWorkspacesStore } from "../stores/workspaces";
-import { useProviderAccountsStore } from "../stores/providerAccounts";
-import { useToast } from "../composables/useToast";
+import { nextTick, ref } from "vue";
+import { Check, Cloud, Pencil, Plus, RefreshCw, Server, Trash2 } from "@lucide/vue";
 import { useConfirm } from "../composables/useConfirm";
+import { providerLabel, useProvidersStore, type Account } from "../stores/providers";
+import ProviderAccountForm from "./ProviderAccountForm.vue";
 
-const workspaces = useWorkspacesStore();
-const accounts = useProviderAccountsStore();
-const toast = useToast();
+const providers = useProvidersStore();
 const { confirm } = useConfirm();
-
-const provider = ref("anthropic");
-const displayName = ref("");
-const apiKey = ref("");
+const editing = ref(false);
+const original = ref<Account>();
+const form = ref<InstanceType<typeof ProviderAccountForm>>();
+const addButton = ref<HTMLButtonElement>();
 const submitting = ref(false);
+const results = ref<Record<string, { error?: string; message?: string }>>({});
 
-const canAdd = computed(() => displayName.value.trim() !== "" && apiKey.value.trim() !== "");
+defineExpose({ canLeave: () => !submitting.value && (form.value?.canLeave() ?? true) });
 
-function clearKey() {
-  apiKey.value = "";
+function edit(account?: Account) {
+  original.value = account;
+  editing.value = true;
 }
-onUnmounted(clearKey);
 
-async function add() {
-  const name = displayName.value.trim();
-  const key = apiKey.value.trim();
-  if (!name || !key || !workspaces.currentId) return;
+async function finish(account?: Account) {
+  if (account) {
+    providers.update(account);
+    results.value[account.id] = {
+      message: account.models.length
+        ? "Account saved."
+        : "Saved. Test the connection to find available models.",
+    };
+  }
+  editing.value = false;
+  await nextTick();
+  addButton.value?.focus();
+}
+
+async function refresh(account: Account) {
+  results.value[account.id] = {};
+  try {
+    const next = await providers.refresh(account);
+    results.value[account.id] = {
+      message: next.models.length
+        ? "Connected. Model list refreshed."
+        : "Connected. No models found. Install a model or enter its ID in Edit.",
+    };
+  } catch (e) {
+    results.value[account.id] = {
+      error: `${e} If discovery isn’t available, enter a model ID in Edit.`,
+    };
+  }
+}
+
+async function remove(account: Account) {
+  if (
+    !(await confirm(
+      `Remove “${account.name}” and its saved key? Existing chats will keep their messages and attribution.`,
+      "Remove account?",
+      "Remove",
+    ))
+  )
+    return;
   submitting.value = true;
   try {
-    await accounts.create({
-      workspaceId: workspaces.currentId,
-      provider: provider.value,
-      displayName: name,
-      apiKey: key,
-    });
-    displayName.value = "";
-    toast.success("Account added");
+    await providers.remove(account);
   } catch (e) {
-    toast.error(String(e));
+    results.value[account.id] = { error: String(e) };
+    return;
   } finally {
-    // Clear the secret on success AND failure.
-    clearKey();
     submitting.value = false;
   }
+  await nextTick();
+  addButton.value?.focus();
 }
-
-async function removeAccount(id: string, name: string) {
-  const confirmed = await confirm(
-    `Remove account "${name}"? Its stored API key is deleted from the keychain.`,
-    "Remove account",
-    "Remove",
-  );
-  if (!confirmed) return;
-  try {
-    await accounts.remove(id);
-    toast.success("Account removed");
-  } catch (e) {
-    toast.error(String(e));
-  }
-}
-
-const providerLabel = (p: string) =>
-  p === "anthropic" ? "Anthropic" : p === "openai" ? "OpenAI" : p;
 </script>
 
 <template>
   <section>
-    <h2 class="view-title">Providers</h2>
-    <h3 class="section-title">API Key Accounts</h3>
-
-    <form class="attach" @submit.prevent="add">
-      <select v-model="provider" class="re-select" aria-label="Provider">
-        <option value="anthropic">Anthropic</option>
-        <option value="openai">OpenAI</option>
-      </select>
-      <input
-        v-model="displayName"
-        class="re-input"
-        type="text"
-        placeholder="Account name"
-        aria-label="Account display name"
-      />
-      <input
-        v-model="apiKey"
-        class="re-input attach__key"
-        type="password"
-        autocomplete="new-password"
-        placeholder="API key"
-        aria-label="API key"
-      />
+    <div class="heading">
+      <h3>{{ editing ? (original ? "Edit account" : "Add account") : "Provider accounts" }}</h3>
       <button
+        v-if="!editing"
+        ref="addButton"
         class="re-button"
         data-variant="brand"
-        type="submit"
-        :disabled="submitting || !canAdd"
+        data-size="sm"
+        data-testid="add-account"
+        :disabled="providers.loading || !!providers.error || submitting"
+        @click="edit()"
       >
-        Add account
+        <Plus :size="16" /> Add account
       </button>
-    </form>
+    </div>
 
-    <p v-if="accounts.loading" class="muted">Loading accounts…</p>
-    <p v-else-if="accounts.error" class="error">{{ accounts.error }}</p>
-    <p v-else-if="accounts.list.length === 0" class="muted">
-      No provider accounts yet — add one to use API-based agents.
+    <ProviderAccountForm
+      v-if="editing"
+      ref="form"
+      :original="original"
+      @saved="finish"
+      @cancel="finish()"
+    />
+    <p v-else-if="providers.loading" role="status">Loading accounts…</p>
+    <p v-else-if="providers.error" role="alert">{{ providers.error }}</p>
+    <p v-else-if="!providers.accounts.length">
+      Connect Anthropic, OpenAI, Ollama, LM Studio or another OpenAI-compatible server to start
+      chatting.
     </p>
-    <ul v-else class="rows">
-      <li
-        v-for="account in accounts.list"
-        :key="account.id"
-        class="re-card"
-        data-testid="provider-row"
-      >
-        <span class="acct__main">
-          <span class="acct__name">{{ account.display_name }}</span>
-          <span class="acct__meta">
-            {{ providerLabel(account.provider) }} · {{ account.auth_mode }}
+    <ul v-else>
+      <li v-for="account in providers.accounts" :key="account.id" data-testid="provider-row">
+        <div class="row">
+          <span class="symbol">
+            <Cloud
+              v-if="account.provider === 'anthropic' || account.provider === 'openAi'"
+              :size="18"
+            />
+            <Server v-else :size="18" />
           </span>
-        </span>
-        <button
-          type="button"
-          class="re-button"
-          data-variant="danger"
-          data-size="sm"
-          @click="removeAccount(account.id, account.display_name)"
-        >
-          Remove
-        </button>
+          <div class="summary">
+            <strong>{{ account.name }}</strong>
+            <p>
+              {{ providerLabel(account.provider) }} · {{ account.models.length }}
+              {{ account.models.length === 1 ? "model" : "models" }}
+            </p>
+          </div>
+          <button
+            class="re-button icon"
+            data-variant="ghost"
+            :aria-label="`Edit ${account.name}`"
+            title="Edit account"
+            data-testid="edit-account"
+            :disabled="submitting || providers.refreshing.has(account.id)"
+            @click="edit(account)"
+          >
+            <Pencil :size="16" />
+          </button>
+          <button
+            class="re-button icon"
+            data-variant="ghost"
+            :aria-label="`Remove ${account.name}`"
+            title="Remove account"
+            :disabled="submitting || providers.refreshing.has(account.id)"
+            @click="remove(account)"
+          >
+            <Trash2 :size="16" />
+          </button>
+        </div>
+        <div class="row connection">
+          <p>{{ account.endpoint }}</p>
+          <button
+            class="re-button"
+            data-size="sm"
+            data-variant="outline"
+            data-testid="refresh-models"
+            :aria-label="`Test connection and refresh models for ${account.name}`"
+            :disabled="submitting || providers.refreshing.has(account.id)"
+            @click="refresh(account)"
+          >
+            <RefreshCw :size="14" />
+            {{ providers.refreshing.has(account.id) ? "Testing…" : "Test & refresh models" }}
+          </button>
+        </div>
+        <p v-if="results[account.id]?.error" role="alert">{{ results[account.id].error }}</p>
+        <p v-else-if="results[account.id]?.message" role="status">
+          <Check :size="14" /> {{ results[account.id].message }}
+        </p>
       </li>
     </ul>
   </section>
 </template>
 
 <style scoped>
-.view-title {
-  margin: 0 0 0.25rem;
-  font-size: 1.2rem;
-}
-
-.section-title {
-  margin: 0 0 1rem;
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--re-color-text-muted);
-}
-
-.attach {
+.heading,
+.row,
+[role="status"] {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 0.75rem;
-}
-
-.attach__key {
-  flex: 1;
-  min-width: 16rem;
-}
-
-.rows {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.rows .re-card {
-  display: flex;
-  flex-direction: row;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.6rem 0.85rem;
+  gap: 8px;
 }
-
-.acct__main {
+.heading {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+h3 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+p {
+  color: var(--re-color-text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+ul {
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+  list-style: none;
+}
+li {
+  border: 1px solid var(--re-color-border);
+  border-radius: 14px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+.row {
+  gap: 6px;
+}
+.symbol {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--active);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  margin-right: 6px;
+  flex: none;
+}
+.summary {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
+  overflow-wrap: anywhere;
 }
-
-.acct__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.summary strong {
+  font-weight: 600;
 }
-
-.acct__meta {
-  font-size: 0.75rem;
-  color: var(--re-color-text-muted);
+.connection {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
 }
-
-.muted {
-  color: var(--re-color-text-muted);
+.connection p {
+  font-size: 12px;
 }
-
-.error {
+.re-button[data-size="sm"] {
+  font-size: 13px;
+}
+[role="alert"] {
   color: var(--re-color-danger-text);
+}
+[role="status"] .lucide {
+  color: var(--accent);
+}
+
+@container (width < 450px) {
+  .heading {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
 }
 </style>

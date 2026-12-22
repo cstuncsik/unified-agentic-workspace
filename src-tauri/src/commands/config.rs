@@ -9,8 +9,8 @@ use crate::engine::Engine;
 use crate::services::config;
 
 #[derive(Serialize)]
-// Intentional camelCase: matches xterm's `Terminal({ fontSize, theme })` option names — the
-// only camelCase serde boundary in src-tauri. Don't "fix" this to snake_case.
+// Intentional camelCase: matches xterm's `Terminal({ fontSize, theme })` option names — keep this
+// aligned with the TypeScript terminal options.
 #[serde(rename_all = "camelCase")]
 pub struct TerminalOut {
     font_size: u16,

@@ -6,11 +6,15 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use crate::util::now_rfc3339;
 
 type Migration = (i64, &'static str, &'static str);
-const CHAT_MIGRATIONS: &[Migration] = &[(
-    1,
-    "local_profile",
-    include_str!("chat/0001_local_profile.sql"),
-)];
+const CHAT_MIGRATIONS: &[Migration] = &[
+    (
+        1,
+        "local_profile",
+        include_str!("chat/0001_local_profile.sql"),
+    ),
+    (2, "accounts", include_str!("chat/0002_accounts.sql")),
+    (3, "chat", include_str!("chat/0003_chat.sql")),
+];
 
 pub fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
     let flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
