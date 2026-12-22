@@ -1,0 +1,33 @@
+README.md
+  s_405a219e8a33d8::t_99fc3d7fa0215e 5-8
+docs/START_HERE.md
+  s_405a219e8a33d8::t_d0026f831f5f9d 3-6
+docs/v1/IMPLEMENTATION_ROADMAP.md
+  s_135a042fb8c3f7::t_c6cf9a406fd365 1-89
+docs/v1/TECHNICAL_ARCHITECTURE.md
+  s_135a042fb8c3f7::t_cde4407caeb706 1-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f67146ad8cf00a080615840e18b7bfd9ccae0930",
+  "prompts": {},
+  "sessions": {
+    "s_135a042fb8c3f7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c9c142c9-8dcb-472e-93e0-a1c5dbf20605",
+        "model": "unknown"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    },
+    "s_405a219e8a33d8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfa7b544-d397-4c24-9767-8928871f5a70",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
