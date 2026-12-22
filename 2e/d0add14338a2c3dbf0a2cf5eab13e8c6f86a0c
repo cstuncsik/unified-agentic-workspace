@@ -1,0 +1,27 @@
+README.md
+  s_ee4679ab9cb542::t_d1d81dcf035b51 1,3,5,7-44,135,137
+docs/v1/VERIFICATION_0_2.md
+  s_ee4679ab9cb542::t_8a29ce9d2351fe 1-32
+src/components/ConfirmDialog.vue
+  s_ee4679ab9cb542::t_19a676d71c4c09 17-23,25,31
+src/theme.ts
+  s_ee4679ab9cb542::t_3f6a4d1d278bbc 3,13-18,24-34
+tests/shell.test.ts
+  s_ee4679ab9cb542::t_47733acaa32b2f 1-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2ed0add14338a2c3dbf0a2cf5eab13e8c6f86a0c",
+  "prompts": {},
+  "sessions": {
+    "s_ee4679ab9cb542": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d2de17a0-630a-4fc4-99aa-a2eb61ee7df3",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
