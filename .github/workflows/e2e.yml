@@ -13,7 +13,8 @@ jobs:
   e2e:
     # tauri-driver supports Linux and Windows only (no macOS WKWebView driver),
     # so the real-app e2e gate runs on Linux.
-    runs-on: ubuntu-latest
+    # Ubuntu 26.04 renamed webkit2gtk-driver to webkitgtk-webdriver.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
 
