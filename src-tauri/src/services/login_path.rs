@@ -1,16 +1,5 @@
-//! Repairs the process PATH at startup. A GUI-launched app (macOS Finder/Dock, some
-//! Linux desktop launches) inherits a minimal PATH lacking the user's shell-configured
-//! dirs (homebrew/nvm/asdf), so bare-name spawns — the PTY agents, the SDK's `node`,
-//! `git` — can't find their binaries. `augment_process_path()` runs the user's login +
-//! interactive shell once to recover the real PATH and merges it in. It is called from `run()`
-//! BEFORE Tauri spawns any thread: `set_var` under a concurrent `getenv` is a data race.
-
-/// Windows/non-unix GUI apps inherit the full registry/system PATH — nothing to repair.
-#[cfg(not(unix))]
-pub fn augment_process_path() {}
-
-#[cfg(unix)]
-pub use imp::augment_process_path;
+//! Legacy login-shell discovery helpers, built only by the adapter test suite.
+//! The conversation shell and --run-due must never execute the user's shell.
 
 #[cfg(unix)]
 mod imp {
@@ -24,25 +13,6 @@ mod imp {
     // shell injection); printf brackets the real PATH so rc-file banners can be skipped.
     const PROBE: &str = r#"printf '%s%s%s' "$UAW_PATH_NONCE" "$PATH" "$UAW_PATH_NONCE""#;
     const ALLOWED_SHELLS: &[&str] = &["zsh", "bash", "sh", "dash", "ksh"];
-
-    /// Repair the process PATH from the user's login shell. Fail-safe: any problem leaves
-    /// PATH untouched. MUST run on the main thread before any other thread can `getenv`
-    /// (edition 2021: `set_var` is a safe call; the race mitigation is purely positional —
-    /// do NOT wrap it in `unsafe`, which trips `unused_unsafe` under clippy `-D warnings`).
-    pub fn augment_process_path() {
-        let shell = pick_login_shell();
-        let nonce = crate::util::new_id();
-        let Some(login) =
-            run_login_shell(&shell, &std::env::temp_dir(), &nonce, Duration::from_secs(5))
-        else {
-            return;
-        };
-        let current = std::env::var("PATH").unwrap_or_default();
-        let merged = merge_paths(&login, &current);
-        if !merged.is_empty() {
-            std::env::set_var("PATH", merged);
-        }
-    }
 
     /// `$SHELL` if it is an absolute path to an existing, executable, allowlisted POSIX
     /// shell; otherwise `/bin/zsh` (macOS) / `/bin/sh`. Skips fish/nu/unset/garbage.

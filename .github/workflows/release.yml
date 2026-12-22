@@ -54,8 +54,6 @@ jobs:
           cat > body.md <<'EOF'
           UAW desktop app — unsigned release.
 
-          **Requires [Node.js](https://nodejs.org) 18+ on your PATH** — the SDK agent runs a Node sidecar. (The interactive PTY agents use your own CLI logins.)
-
           ### Install (unsigned)
           - **macOS**: right-click the app -> Open the first time, or run `xattr -dr com.apple.quarantine /Applications/UAW.app`.
           - **Windows**: SmartScreen warns -> "More info" -> "Run anyway".
@@ -130,10 +128,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev
-      - name: Install the sidecar (pinned, no scripts, no native optionals)
-        run: pnpm sidecar:install
-      - name: Prune the sidecar vendor tree for this target
-        run: node scripts/prune-sidecar-vendor.mjs --target ${{ matrix.target }}
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -167,6 +161,8 @@ jobs:
           # GitHub's generated notes (merged PRs since the previous tag). Safe to edit here —
           # minisign signatures cover the artifact bytes, not this manifest — and it runs
           # before the attestation + checksums so both cover the notes-filled file that ships.
+          # Foundation builds intentionally have no updater feed.
+          test -f dist-assets/latest.json || exit 0
           notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
             -f tag_name="$GITHUB_REF_NAME" --jq .body)
           jq --arg n "$notes" '.notes = $n' dist-assets/latest.json > dist-assets/latest.json.tmp

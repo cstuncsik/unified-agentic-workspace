@@ -1,11 +1,12 @@
-//! User configuration (`<app_data_dir>/config.json`): per-PTY-agent binary/args
+//! User configuration (`<profile>/config.json`): per-PTY-agent binary/args
 //! and terminal theme/font-size. Every function here is pure or path-parameterized
 //! (no `AppHandle`, no `$SHELL`/env reads) so it is unit-testable + parallel-safe;
-//! the command boundary supplies the path/`AppHandle` and reads `UAW_AGENT_BIN`.
+//! the engine supplies the profile path.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -63,6 +64,7 @@ pub fn default_theme() -> BTreeMap<String, String> {
 
 /// Program to spawn: `UAW_AGENT_BIN` (env, passed in) > config `bin` > adapter default.
 /// A set-but-empty/whitespace value at either tier is ignored (falls through).
+#[cfg(test)]
 pub fn pick_program(env_override: Option<&str>, cfg_bin: Option<&str>, default: &str) -> String {
     for v in [env_override, cfg_bin].into_iter().flatten() {
         if !v.trim().is_empty() {
@@ -73,17 +75,9 @@ pub fn pick_program(env_override: Option<&str>, cfg_bin: Option<&str>, default: 
 }
 
 /// Spawn argv: adapter base args, then config extra args (owned, order preserved).
+#[cfg(test)]
 pub fn spawn_args(base: &[&str], cfg_args: &[String]) -> Vec<String> {
     base.iter().map(|s| s.to_string()).chain(cfg_args.iter().cloned()).collect()
-}
-
-/// The config path: `UAW_CONFIG_PATH` if set, else `<app_data_dir>/config.json`.
-/// No CWD component — a repo/worktree can never influence which file is read.
-pub fn config_path(env_override: Option<OsString>, app_data_dir: &Path) -> PathBuf {
-    match env_override {
-        Some(p) => PathBuf::from(p),
-        None => app_data_dir.join("config.json"),
-    }
 }
 
 /// Parse config JSON leniently: valid JSON object → extract known fields, bad
@@ -200,12 +194,13 @@ fn read_guarded(path: &Path) -> Result<Option<String>, ReadErr> {
 }
 
 /// Read + parse the config at `path`. Impure (fs) but path-parameterized so it is
-/// testable with real tempfiles (no `AppHandle`). Fail-safe: absent → defaults,
+/// testable with real tempfiles (no `AppHandle`). Fail-safe: absent or blank → defaults,
 /// NO warning (first-run silence); symlink / non-regular / oversize / unreadable →
 /// defaults + a dataless warning; regular file → `parse`.
 pub fn read_config_at(path: &Path) -> (Config, Option<String>) {
     match read_guarded(path) {
         Ok(None) => (Config::default(), None), // absent
+        Ok(Some(s)) if s.trim().is_empty() => (Config::default(), None),
         Ok(Some(s)) => parse(&s),
         Err(e) => (Config::default(), Some(format!("config.json {}; using defaults.", e.msg()))),
     }
@@ -492,6 +487,20 @@ mod tests {
     }
 
     #[test]
+    fn blank_config_can_be_edited_but_invalid_json_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        for input in ["", "  \n"] {
+            std::fs::write(&path, input).unwrap();
+            let (cfg, warning) = read_config_at(&path);
+            assert!(warning.is_none());
+            assert_eq!(cfg.terminal.font_size, DEFAULT_FONT_SIZE);
+        }
+        std::fs::write(&path, "{").unwrap();
+        assert!(read_config_at(&path).1.is_some());
+    }
+
+    #[test]
     fn read_valid_file_applies_and_no_warning() {
         let p = tmp_path("valid.json");
         std::fs::write(&p, r#"{"terminal":{"fontSize":20}}"#).unwrap();
@@ -555,14 +564,6 @@ mod tests {
         assert_eq!(spawn_args(&["--foo"], &cfg), vec!["--foo", "--model", "sonnet"]);
         assert_eq!(spawn_args(&[], &cfg), vec!["--model", "sonnet"]);
         assert_eq!(spawn_args(&["--foo"], &[]), vec!["--foo"]);
-    }
-
-    #[test]
-    fn config_path_env_wins_else_app_data() {
-        let dir = Path::new("/data");
-        assert_eq!(config_path(Some("/custom.json".into()), dir), PathBuf::from("/custom.json"));
-        assert_eq!(config_path(None, dir), PathBuf::from("/data/config.json"));
-        assert!(config_path(None, dir).is_absolute());
     }
 
     #[test]

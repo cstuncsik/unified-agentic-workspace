@@ -4,7 +4,6 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::models::workspace::{self, Workspace};
-use crate::services::keystore;
 
 #[tauri::command]
 pub fn list_workspaces(state: State<'_, Mutex<Connection>>) -> Result<Vec<Workspace>, String> {
@@ -56,8 +55,12 @@ pub fn update_workspace(
 }
 
 #[tauri::command]
-pub fn delete_workspace(state: State<'_, Mutex<Connection>>, id: String) -> Result<bool, String> {
-    let store = keystore::resolve();
+pub fn delete_workspace(
+    engine: State<'_, crate::engine::Engine>,
+    state: State<'_, Mutex<Connection>>,
+    id: String,
+) -> Result<bool, String> {
+    let store = engine.profile().keystore();
     // Collect the workspace's keychain refs under a short lock, then release it
     // before any keychain IO (never hold the connection lock across IO). If the
     // refs can't be listed, abort rather than cascade-delete and orphan secrets.

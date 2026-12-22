@@ -4,7 +4,6 @@ import { useWorkspacesStore } from "../stores/workspaces";
 import { useProjectsStore } from "../stores/projects";
 import { useRepositoriesStore } from "../stores/repositories";
 import { useCodingWorkspacesStore } from "../stores/codingWorkspaces";
-import { useReviewsStore } from "../stores/reviews";
 import { useToast } from "../composables/useToast";
 import { useConfirm } from "../composables/useConfirm";
 import { useRepositoryBranches } from "../composables/useRepositoryBranches";
@@ -13,7 +12,6 @@ const workspaces = useWorkspacesStore();
 const projects = useProjectsStore();
 const repositories = useRepositoriesStore();
 const coding = useCodingWorkspacesStore();
-const reviews = useReviewsStore();
 const toast = useToast();
 const { confirm } = useConfirm();
 
@@ -22,7 +20,6 @@ const newRepoId = ref("");
 const newBranchName = ref("");
 const submitting = ref(false);
 const expandedId = ref<string | null>(null);
-const completingId = ref<string | null>(null);
 
 // Worktrees can only be created for repo-backed projects.
 const codeProjects = computed(() =>
@@ -40,9 +37,6 @@ const canCreate = computed(
     newBranchName.value.trim() !== "",
 );
 
-// Repo→branches loading + default base live in a shared composable (also used by
-// the dispatch dialog). The watch only surfaces errors; the composable owns the
-// monotonic-token staleness guard.
 const branchHelper = useRepositoryBranches();
 const branches = branchHelper.branches;
 const newBaseBranch = branchHelper.baseBranch;
@@ -85,14 +79,13 @@ async function createWorktree() {
   if (!canCreate.value) return;
   submitting.value = true;
   try {
-    const cw = await coding.create({
+    await coding.create({
       projectId: newProjectId.value,
       repositorySourceId: newRepoId.value,
       baseBranch: newBaseBranch.value,
       branchName: newBranchName.value.trim(),
     });
     newBranchName.value = "";
-    await coding.refreshDiff(cw.id);
     toast.success("Worktree created");
   } catch (e) {
     toast.error(String(e));
@@ -111,37 +104,6 @@ async function toggleDiff(id: string) {
     await coding.refreshDiff(id);
   } catch (e) {
     toast.error(String(e));
-  }
-}
-
-async function markReady(id: string) {
-  try {
-    await coding.markReady(id);
-    toast.success("Marked ready for review");
-  } catch (e) {
-    toast.error(String(e));
-  }
-}
-
-async function createReview(id: string) {
-  try {
-    await reviews.createForCodingWorkspace(id);
-    toast.success("Review created — see Reviews");
-  } catch (e) {
-    toast.error(String(e));
-  }
-}
-
-async function completeAndReview(id: string) {
-  completingId.value = id;
-  try {
-    const review = await coding.complete(id);
-    reviews.insert(review);
-    toast.success("Completed — review ready in Reviews");
-  } catch (e) {
-    toast.error(String(e));
-  } finally {
-    completingId.value = null;
   }
 }
 
@@ -226,9 +188,7 @@ async function discardWorktree(id: string, branch: string) {
             </span>
             <span class="coding__path">{{ cw.worktree_path }}</span>
           </span>
-          <span class="re-badge" :data-tone="cw.status === 'needs-review' ? 'info' : undefined">
-            {{ cw.status }}
-          </span>
+          <span class="re-badge">{{ cw.status }}</span>
           <span class="coding__actions">
             <button
               type="button"
@@ -238,36 +198,6 @@ async function discardWorktree(id: string, branch: string) {
               @click="toggleDiff(cw.id)"
             >
               {{ expandedId === cw.id ? "Hide diff" : "View diff" }}
-            </button>
-            <button
-              v-if="cw.status !== 'needs-review'"
-              type="button"
-              class="re-button"
-              data-variant="secondary"
-              data-size="sm"
-              @click="markReady(cw.id)"
-            >
-              Mark ready
-            </button>
-            <button
-              type="button"
-              class="re-button"
-              data-variant="secondary"
-              data-size="sm"
-              @click="createReview(cw.id)"
-            >
-              Create review
-            </button>
-            <button
-              v-if="cw.status !== 'needs-review'"
-              type="button"
-              class="re-button"
-              data-variant="brand"
-              data-size="sm"
-              :disabled="completingId === cw.id"
-              @click="completeAndReview(cw.id)"
-            >
-              {{ completingId === cw.id ? "Running checks…" : "Complete and review" }}
             </button>
             <button
               type="button"

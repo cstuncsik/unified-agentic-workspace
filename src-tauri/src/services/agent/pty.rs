@@ -3,8 +3,7 @@
 //! to persistence + event emission; this file stays free of Tauri/DB so the read
 //! loop and spawn are unit-testable.
 //!
-//! Bare-name spawns here rely on the process PATH being augmented at startup
-//! (see `services::login_path`) so a GUI-launched bundle can find the binary.
+//! Legacy adapter fixture. A future caller must resolve executables on demand.
 
 use std::io::Read;
 use std::path::Path;

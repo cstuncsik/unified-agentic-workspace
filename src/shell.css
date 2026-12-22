@@ -1,0 +1,92 @@
+/* Keep the Renascent semantic palette, with quieter surfaces for long reading. */
+:root {
+  --re-rn-dark-bg: #1b1d23;
+  --re-rn-dark-bg-subtle: #16181e;
+  --re-rn-dark-bg-muted: #282b34;
+  --re-rn-dark-surface: #252830;
+  --re-rn-dark-border: #333640;
+  --re-rn-dark-border-strong: #434753;
+  --re-rn-dark-text: #f1f1f5;
+  --re-rn-dark-text-muted: #a7abba;
+  --re-rn-dark-text-subtle: #969bab;
+  --re-rn-light-bg: #fdfdfe;
+  --re-rn-light-bg-subtle: #f5f6f9;
+  --re-rn-light-bg-muted: #e9ebf1;
+  --re-rn-light-border: #e4e5ed;
+  --re-rn-light-border-strong: #d3d5de;
+  --re-rn-light-text: #22232b;
+  --re-rn-light-text-muted: #5f6374;
+  --re-rn-light-text-subtle: #696e80;
+  --accent: light-dark(#5453cc, #a7a5ff);
+  --active: color-mix(in srgb, var(--accent) 14%, transparent);
+  --re-font-sans: "Inter Variable", system-ui, sans-serif;
+}
+html.theme-renascent-dark {
+  color-scheme: dark;
+}
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}
+body {
+  --re-border-default: var(--re-border-width) solid var(--re-color-border);
+  background: var(--re-color-bg);
+  color: var(--re-color-text);
+  font: 14px/1.5 var(--re-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+textarea {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+.re-button {
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.re-button[data-variant="ghost"]:hover {
+  background: var(--re-color-bg-muted);
+}
+.re-button.icon {
+  color: var(--re-color-text-muted);
+  padding: 0;
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+.re-button.icon:hover {
+  color: var(--re-color-text);
+}
+.lucide {
+  flex-shrink: 0;
+  stroke-width: 1.7;
+}
+:focus-visible:not(.re-input, .re-textarea) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.re-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+h1,
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+kbd {
+  background: transparent;
+  font: 12px var(--re-font-sans);
+  color: var(--re-color-text-muted);
+  white-space: nowrap;
+}

@@ -1,10 +1,47 @@
-# UAW
+# UAW · Unified Agentic Workspace
 
-Unified Agentic Workspace.
+**0.2 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_2.md)
 
-**Planning UAW 1.0** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md)
+UAW opens directly to an empty conversation. Type a local draft, try a prompt starter, or open Chat details to see the word count and shortcuts. Closing the window clears the draft. Provider connections, sending and saved messages start in 0.3. Search, projects, artifacts and automations are reserved for later milestones.
 
-The 1.0 plan covers a desktop assistant for chat, projects, coding and scheduled work with your own providers. The sections below describe the original 0.1 project and its development setup.
+The installed shell needs no provider key, repository, Git, Node or agent CLI. Settings lets you change appearance and configure Claude Code, Codex, Gemini and terminal font size without launching anything.
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| New chat | ⌘N | Ctrl+N |
+| Toggle sidebar | ⌘B | Ctrl+B |
+| Chat details | ⌘. | Ctrl+. |
+| Settings | ⌘, | Ctrl+, |
+| Resize a docked pane | Focus its divider and use the arrow keys, Home or End | Same |
+| Close a dialog or drawer | Esc | Esc |
+
+## Local data
+
+UAW creates `v1/` under the OS app-data directory for `io.n8n.uaw`. The shell starts fresh and leaves 0.1 data in place. The [engine](src-tauri/src/engine.rs) resolves `chat.sqlite`, `config.json`, attachments, transcripts and worktrees there. The [chat migrations](src-tauri/src/db/chat/) have their own history. Credentials have a separate `io.n8n.uaw.v1` service name. No keychain access is needed to start the shell.
+
+Appearance applies immediately. **Save changes** writes executable paths, one argument per line and terminal font size. Saving preserves hand-edited `terminal.theme` colors and unknown fields. The old configuration remains separate.
+
+## Development
+
+Use Node 22.13 or later, the pnpm version in [package.json](package.json), Rust and the [Tauri platform prerequisites](https://tauri.app/start/prerequisites/).
+
+```sh
+pnpm install --frozen-lockfile
+pnpm tauri dev
+pnpm typecheck
+pnpm e2e:typecheck
+pnpm test
+pnpm build
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+pnpm e2e:docker
+```
+
+The debug application accepts an absolute `UAW_TEST_DATA_DIR` as the parent of a disposable `v1/` directory. Isolated profiles use a file-backed keystore for dummy values only. Release binaries ignore the override. The [WebDriver harness](wdio.conf.ts) isolates webview storage too. `uaw --run-due` exits immediately without opening the GUI or touching the profile.
+
+[Feasibility probes](docs/v1/FEASIBILITY_0_2.md) run separately from the application. The previous SDK sidecar is excluded from normal builds. Publishing, tagging and preview update feeds are separate work.
+
+<details>
+<summary>Historical 0.1 brief and design references</summary>
 
 UAW is a local desktop workspace for research, planning, documentation, coding agents, git worktrees, automations, and review-first development.
 
@@ -95,46 +132,6 @@ Reference products like [Craft Agents](https://github.com/craft-ai-agents/craft-
 
 - [Craft Agents (OSS)](https://github.com/craft-ai-agents/craft-agents-oss) — closest existing product to UAW. Multi-provider, MCP sources, skills, automations, permission modes, multi-file diff. Validates the shape of the product. Differentiates from UAW on stack (Electron) and emphasis (document-centric vs worktree/review-centric).
 
-## Development
+The original setup and provider instructions are available in the [0.1.8 README](https://github.com/cstuncsik/unified-agentic-workspace/blob/v0.1.8/README.md).
 
-Prerequisites: Node.js, [pnpm](https://pnpm.io/), and the Rust toolchain (`rustc` / `cargo`). See the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for platform-specific system dependencies.
-
-- **Node.js 18+ on your PATH** — the SDK agent runs a Node sidecar. (The interactive PTY agents — claude/codex/gemini — use your own CLI logins and don't need this.)
-
-```bash
-pnpm install                                      # install frontend dependencies
-pnpm tauri dev                                     # run the desktop app with hot reload
-pnpm build                                         # typecheck (vue-tsc) + build the frontend
-pnpm typecheck                                     # type-check only
-pnpm format                                        # format with Prettier
-cargo check --manifest-path src-tauri/Cargo.toml   # check the Rust backend
-cargo fmt --manifest-path src-tauri/Cargo.toml     # format the Rust backend
-```
-
-### Project layout
-
-```txt
-src/            Vue 3 + TypeScript frontend (Pinia stores, Tauri API wrappers, components)
-src-tauri/      Rust backend: Tauri commands, SQLite access, migration runner
-  src/db/       database init + ordered schema migrations (migrations/NNNN_*.sql)
-  src/models/   domain models and their DB functions
-  src/commands/ thin Tauri commands (validate -> db -> DTO)
-docs/           PRD, architecture, and implementation roadmap
-```
-
-The SQLite database is created on first launch in the OS app-data directory (on macOS: `~/Library/Application Support/io.n8n.uaw/uaw.sqlite`). Schema changes are applied by the migration runner in `src-tauri/src/db`, tracked in the `schema_migrations` table.
-
-### Provider accounts and agents
-
-Provider accounts apply to the **SDK agent** only. The PTY agents (Claude Code, Codex, Gemini) authenticate with your own CLI login (`claude` / `codex` / `gemini`).
-
-### Provider key storage (per OS)
-
-API keys are stored in the OS keychain — macOS Keychain, Windows Credential Manager,
-or, on **Linux**, the **Secret Service** (provided by GNOME Keyring or KWallet). A
-normal Linux desktop session has one; a headless/minimal/SSH session without a Secret
-Service provider (or with a locked login keyring) cannot store keys — adding an
-account will report "No OS keychain is available on this system." There is no plaintext
-fallback (by design). Note that on Linux/Windows, stored secrets are readable by any
-process in the user's unlocked session (no per-app ACL, unlike the macOS Keychain) —
-consistent with this app's single-user, local-first trust model.
+</details>

@@ -1,101 +1,69 @@
-import { browser, $, $$, expect } from "@wdio/globals";
+import { browser, $, expect } from "@wdio/globals";
 
-/**
- * Full-stack smoke test: drives the real built UAW app through tauri-driver,
- * exercising the real Rust commands and SQLite. Covers the Milestone 2 core
- * loop (workspace -> project -> session -> status) end to end.
- *
- * Tests share one app instance and one database, so they run in order and build
- * on each other's state.
- */
+const input = () => $('textarea[aria-label="Message"]');
+const openDetails = () => $('[aria-label="Open chat details"]');
+const panel = () => $('aside[aria-label="Chat details"]');
 
-/**
- * Read an element's text via textContent. WebKit's WebDriver getElementText
- * (what `toHaveText` uses) returns "" for elements styled with
- * overflow:hidden + text-overflow:ellipsis, even when the text is fully
- * rendered — so for those we read textContent directly and poll until it
- * settles (rows render asynchronously after a create).
- */
-async function expectText(selector: string, expected: string): Promise<void> {
-  await browser.waitUntil(
-    async () =>
-      (await browser.execute(
-        (sel) => document.querySelector(sel)?.textContent?.trim() ?? "",
-        selector,
-      )) === expected,
-    { timeout: 10_000, timeoutMsg: `expected "${selector}" to have text "${expected}"` },
-  );
-}
-
-describe("UAW core loop", () => {
+describe("conversation shell", () => {
   before(async () => {
-    // Give the headless window a known size so layout is deterministic.
-    await browser.setWindowSize(1280, 900);
+    await browser.setWindowSize(1180, 780);
+    await input().waitForDisplayed({ timeout: 30_000 });
   });
 
-  it("boots with the auto-created default workspace", async () => {
-    const heading = await $("h1");
-    await heading.waitForExist({ timeout: 30_000 });
-    await expect(heading).toHaveText("Default");
-    // UAW_DISABLE_UPDATER is set for e2e, so the update banner must never render.
-    expect(await $('[data-testid="update-banner"]').isExisting()).toBe(false);
-  });
-
-  it("creates a project", async () => {
-    await (await $("button*=Projects")).click();
-
-    await (await $('[aria-label="New project name"]')).setValue("Alpha");
-    await (await $('[aria-label="Project mode"]')).selectByAttribute("value", "code");
-    await (await $("button*=Create")).click();
-
-    await expect($$('[data-testid="project-row"]')).toBeElementsArrayOfSize(1);
-    await expectText('[data-testid="project-row"] .row__title', "Alpha");
-  });
-
-  it("creates a session attached to that project", async () => {
-    await (await $("button*=Inbox")).click();
-
-    await (await $('[aria-label="New session title"]')).setValue("First task");
-    await (await $('[aria-label="Session mode"]')).selectByAttribute("value", "code");
-    await (await $('[aria-label="Session project"]')).selectByVisibleText("Alpha");
-    await (await $("button*=Create")).click();
-
-    await (await $('[data-testid="session-row"]')).waitForExist({ timeout: 10_000 });
-    await expectText('[data-testid="session-row"] .row__title', "First task");
-    // The originating project name is rendered on the session row.
-    await expectText('[data-testid="session-row"] .row__project', "Alpha");
-    // The row lays out horizontally (.re-card defaults to flex-direction:column).
-    const flexDir = await browser.execute(
-      () => getComputedStyle(document.querySelector('[data-testid="session-row"]')!).flexDirection,
+  it("starts with an empty, local composer and no mandatory setup", async () => {
+    await expect(input()).toHaveValue("");
+    await expect($('[aria-label="Send message"]')).toBeDisabled();
+    await expect($("nav")).toHaveText(expect.stringContaining("New chat"));
+    const shell = await $("body").getText();
+    expect(shell).not.toMatch(
+      /Inbox|Board|Dispatch|New Session|Check for updates|Select workspace/,
     );
-    expect(flexDir).toBe("row");
+    expect(await $("dialog[open]").isExisting()).toBe(false);
   });
 
-  it("moves the session through the status workflow", async () => {
-    const status = await $('[aria-label="Session status"]');
-    await status.selectByAttribute("value", "needs-review");
-    await expect(status).toHaveValue("needs-review");
-
-    await status.selectByAttribute("value", "done");
-    await expect(status).toHaveValue("done");
-
-    // The row regroups under the Done heading.
-    await expect($("h3*=Done")).toBeDisplayed();
+  it("starts a draft and preserves it across sidebar and panel changes", async () => {
+    await $("button*=Brainstorm").click();
+    const draft = await input().getValue();
+    expect(draft).toContain("brainstorm");
+    await expect(input()).toBeFocused();
+    await $('[aria-label="Collapse sidebar"]').click();
+    await expect($("#sidebar")).not.toExist();
+    await openDetails().click();
+    await expect(panel()).toBeDisplayed();
+    await expect($("dd")).toHaveText(String(draft.trim().split(/\s+/).length));
+    await $('[aria-label="Close chat details"]').click();
+    await expect(openDetails()).toBeFocused();
+    await $('[aria-label="Expand sidebar"]').click();
+    expect(await input().getValue()).toBe(draft);
+    await expect($('[aria-label="Send message"]')).toBeDisabled();
   });
 
-  it("isolates data per workspace", async () => {
-    await (await $('[aria-label="New workspace"]')).click();
-    await (await $('[aria-label="New workspace name"]')).setValue("Client");
-    await (await $('button[title="Create"]')).click();
+  it("guards against accidental draft loss", async () => {
+    await $("button*=New chat").click();
+    const confirm = await $('[data-testid="confirm-dialog"]');
+    await expect(confirm).toBeDisplayed();
+    await $("button=Cancel").click();
+    expect(await input().getValue()).toContain("brainstorm");
+    await $("button*=New chat").click();
+    await $("button=Discard").click();
+    await expect(input()).toHaveValue("");
+    await expect(input()).toBeFocused();
+  });
 
-    // The new workspace becomes current and starts empty.
-    await expect($("h1")).toHaveText("Client");
-    await (await $("button*=Inbox")).click();
-    await expect($$('[data-testid="session-row"]')).toBeElementsArrayOfSize(0);
-
-    // Switching back to Default still shows the original session.
-    await (await $('[aria-label="Select workspace"]')).selectByVisibleText("Default");
-    await expect($("h1")).toHaveText("Default");
-    await expectText('[data-testid="session-row"] .row__title', "First task");
+  it("keeps the composer and Settings accessible at minimum width", async () => {
+    await browser.setWindowSize(440, 520);
+    await $('[aria-label="Expand sidebar"]').waitForDisplayed();
+    await expect(input()).toBeDisplayed();
+    await $('[aria-label="Expand sidebar"]').click();
+    await $("button*=Settings").click();
+    await expect($('[data-testid="font-size"]')).toBeDisplayed();
+    const fits = await browser.execute(() => {
+      const body = document.querySelector(".re-dialog[open] .re-dialog__body")!;
+      return body.scrollWidth <= body.clientWidth;
+    });
+    expect(fits).toBe(true);
+    await $('[aria-label="Close settings"]').click();
+    await $('[aria-label="Collapse sidebar"]').click();
+    await expect(input()).toBeDisplayed();
   });
 });

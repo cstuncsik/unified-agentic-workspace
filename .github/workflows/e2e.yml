@@ -13,7 +13,8 @@ jobs:
   e2e:
     # tauri-driver supports Linux and Windows only (no macOS WKWebView driver),
     # so the real-app e2e gate runs on Linux.
-    runs-on: ubuntu-latest
+    # Ubuntu 26.04 renamed webkit2gtk-driver to webkitgtk-webdriver.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
 
@@ -46,6 +47,9 @@ jobs:
       - name: Install tauri-driver
         run: cargo install tauri-driver --version 2.0.6 --locked
 
+      - run: pnpm e2e:typecheck
+      - run: pnpm test
+
       - name: Build debug app
         run: pnpm e2e:build
 
@@ -55,3 +59,7 @@ jobs:
         env:
           WEBKIT_DISABLE_COMPOSITING_MODE: 1
           WEBKIT_DISABLE_DMABUF_RENDERER: 1
+
+      # The binary integration test can overwrite target/debug/uaw without
+      # Tauri's embedded frontend. Run it after the WebDriver session.
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml

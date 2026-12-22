@@ -31,7 +31,7 @@ pub trait KeyStore: Send + Sync {
 
 // ---- OS keychain backend (production) -------------------------------------
 
-const SERVICE: &str = "io.n8n.uaw";
+pub const SERVICE: &str = "io.n8n.uaw.v1";
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub struct OsKeyStore;
@@ -123,12 +123,12 @@ impl KeyStore for OsKeyStore {
 
 // ---- File backend (dev/e2e only) ------------------------------------------
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 pub struct FileKeyStore {
     dir: std::path::PathBuf,
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 impl FileKeyStore {
     pub fn new(dir: impl Into<std::path::PathBuf>) -> Self {
         let dir = dir.into();
@@ -148,7 +148,7 @@ impl FileKeyStore {
     }
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 impl KeyStore for FileKeyStore {
     fn set(&self, key_ref: &str, secret: &str) -> Result<(), KeyStoreError> {
         std::fs::write(self.path(key_ref), secret).map_err(|_| KeyStoreError::Failure)
@@ -169,21 +169,6 @@ impl KeyStore for FileKeyStore {
             Err(_) => Err(KeyStoreError::Failure),
         }
     }
-}
-
-// ---- Resolver -------------------------------------------------------------
-
-/// Production uses the OS keychain. In a debug build only, `UAW_KEYSTORE_DIR`
-/// selects a plaintext file backend (dev + e2e). A release build has neither the
-/// env branch nor the `FileKeyStore` type, so it can never downgrade to plaintext.
-pub fn resolve() -> Box<dyn KeyStore> {
-    #[cfg(debug_assertions)]
-    {
-        if let Some(dir) = std::env::var_os("UAW_KEYSTORE_DIR") {
-            return Box::new(FileKeyStore::new(dir));
-        }
-    }
-    Box::new(OsKeyStore::new())
 }
 
 #[cfg(test)]
@@ -226,14 +211,13 @@ mod tests {
     }
 
     #[test]
-    fn resolver_selects_file_backend_when_env_set() {
-        let dir = temp_dir();
-        std::env::set_var("UAW_KEYSTORE_DIR", &dir);
-        let store = resolve();
-        // Behavioral proof it is the file backend: a set writes into `dir`.
+    fn isolated_profile_uses_its_own_file_backend() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = crate::engine::Profile::isolated(dir.path()).unwrap();
+        let store = profile.keystore();
         store.set("probe", "value").unwrap();
-        assert!(dir.join("probe").exists());
-        std::env::remove_var("UAW_KEYSTORE_DIR");
+        assert!(dir.path().join("v1/keystore/probe").exists());
+        assert!(!dir.path().join("keystore").exists());
     }
 
     // Cross-process probes for the REAL OsKeyStore. Run as TWO separate `cargo test`

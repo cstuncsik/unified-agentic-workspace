@@ -1,170 +1,276 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { X } from "@lucide/vue";
 import { useAppConfigStore } from "../stores/appConfig";
-import { useToast } from "../composables/useToast";
+import { useConfirm } from "../composables/useConfirm";
 import type { EditConfig } from "../types/appConfig";
+import ThemeToggle from "./ThemeToggle.vue";
 
+const emit = defineEmits<{ close: [] }>();
 const appConfig = useAppConfigStore();
-const toast = useToast();
+const { confirm } = useConfirm();
+const dialog = ref<HTMLDialogElement>();
 
-// Display names only — the id list itself comes from the backend response
-// (services/config.rs::PTY_AGENT_IDS via edit_view), so a new PTY adapter
-// shows up here without a frontend change. Unmapped ids fall back to the id.
-const LABELS: Record<string, string> = {
+// The backend supplies the editable adapters. This map only affects presentation.
+const labels: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   gemini: "Gemini",
 };
-const label = (id: string) => LABELS[id] ?? id;
-
 const agentIds = ref<string[]>([]);
 const bins = ref<Record<string, string>>({});
 const argsText = ref<Record<string, string>>({});
 const fontSize = ref(13);
 const submitting = ref(false);
-const loaded = ref(false);
-const loadError = ref<string | null>(null);
+const error = ref("");
+const saved = ref(false);
+const initial = ref("");
+const values = computed(() => JSON.stringify([bins.value, argsText.value, fontSize.value]));
+const dirty = computed(() => Boolean(initial.value) && initial.value !== values.value);
 
 onMounted(async () => {
+  dialog.value?.showModal();
   try {
     const cfg = await appConfig.getForEdit();
-    agentIds.value = Object.keys(cfg.agents); // BTreeMap-sorted on the backend
+    agentIds.value = Object.keys(cfg.agents);
     for (const id of agentIds.value) {
-      bins.value[id] = cfg.agents[id]?.bin ?? "";
-      argsText.value[id] = (cfg.agents[id]?.args ?? []).join("\n");
+      bins.value[id] = cfg.agents[id].bin ?? "";
+      argsText.value[id] = cfg.agents[id].args.join("\n");
     }
     fontSize.value = cfg.fontSize;
-    if (cfg.warning) toast.error(cfg.warning);
-    loaded.value = true;
-  } catch (e) {
-    // Keep the form hidden: showing empty fields here would let a Save wipe
-    // the real config the load failed to fetch.
-    loadError.value = String(e);
-    toast.error(String(e));
+    if (cfg.warning) error.value = `${cfg.warning} Check the file and reopen Settings to edit it.`;
+    else initial.value = values.value;
+  } catch {
+    // Never offer to overwrite a config that could not be loaded.
+    error.value =
+      "Couldn’t load agent and terminal settings. Reopen Settings in the desktop app to try again.";
   }
 });
 
+async function close() {
+  if (submitting.value) return;
+  if (
+    dirty.value &&
+    !(await confirm(
+      "Your agent and terminal edits haven’t been saved.",
+      "Discard changes?",
+      "Discard",
+    ))
+  )
+    return;
+  dialog.value?.close();
+}
+
 async function save() {
+  if (!dirty.value || submitting.value) return;
   if (!Number.isInteger(fontSize.value) || fontSize.value < 6 || fontSize.value > 72) {
-    toast.error("Font size must be 6–72.");
+    error.value = "Font size must be a whole number from 6 to 72.";
     return;
   }
   const edits: EditConfig = { agents: {}, fontSize: fontSize.value };
   for (const id of agentIds.value) {
-    const bin = bins.value[id]?.trim();
     edits.agents[id] = {
-      bin: bin ? bin : null,
-      args: (argsText.value[id] ?? "")
+      bin: bins.value[id].trim() || null,
+      args: argsText.value[id]
         .split("\n")
         .map((s) => s.trim())
         .filter(Boolean),
     };
   }
   submitting.value = true;
+  error.value = "";
   const res = await appConfig.save(edits);
   submitting.value = false;
-  if (res.ok) toast.success("Settings saved.");
-  else toast.error(res.error);
+  if (res.ok) {
+    initial.value = values.value;
+    saved.value = true;
+  } else error.value = res.error;
 }
 </script>
 
 <template>
-  <section data-testid="settings-view">
-    <!-- h1 (not the views' h2): Settings renders outside the workspace header,
-         so this is the page's only heading. -->
-    <h1 class="view-title">Settings</h1>
-    <p v-if="loadError" class="error">{{ loadError }}</p>
-    <p v-else-if="!loaded" class="muted">Loading settings…</p>
-    <form v-else class="settings" @submit.prevent="save">
-      <fieldset v-for="id in agentIds" :key="id" class="settings__agent">
-        <legend>{{ label(id) }}</legend>
-        <label class="settings__field">
-          <span>Binary</span>
-          <input
-            v-model="bins[id]"
-            class="re-input"
-            type="text"
-            spellcheck="false"
-            autocorrect="off"
-            autocapitalize="off"
-            :placeholder="id"
-            :aria-label="`${label(id)} binary`"
-            :data-testid="`bin-${id}`"
-          />
-        </label>
-        <label class="settings__field">
-          <span>Args (one per line)</span>
-          <textarea
-            v-model="argsText[id]"
-            class="re-textarea"
-            rows="3"
-            spellcheck="false"
-            autocorrect="off"
-            autocapitalize="off"
-            :aria-label="`${label(id)} args`"
-            :data-testid="`args-${id}`"
-          ></textarea>
-        </label>
-      </fieldset>
-
-      <label class="settings__field">
-        <span>Terminal font size</span>
-        <input
-          v-model.number="fontSize"
-          class="re-input"
-          type="number"
-          min="6"
-          max="72"
-          aria-label="Terminal font size"
-          data-testid="font-size"
-        />
-      </label>
-
+  <dialog
+    ref="dialog"
+    class="re-dialog"
+    aria-labelledby="settings-title"
+    data-testid="settings-view"
+    @cancel.prevent="close"
+    @close="emit('close')"
+  >
+    <header class="re-dialog__header">
+      <h2 id="settings-title">Settings</h2>
       <button
+        class="re-button icon"
+        data-variant="ghost"
+        aria-label="Close settings"
+        @click="close"
+      >
+        <X :size="18" />
+      </button>
+    </header>
+    <div class="re-dialog__body">
+      <ThemeToggle />
+      <form v-if="initial" id="config" @submit.prevent="save" @input="saved = false">
+        <div class="terminal">
+          <label for="font-size">Terminal font size</label>
+          <input
+            id="font-size"
+            v-model.number="fontSize"
+            class="re-input"
+            type="number"
+            min="6"
+            max="72"
+            required
+            data-testid="font-size"
+            :disabled="submitting"
+          />
+        </div>
+        <h3>External agents</h3>
+        <p>Leave the executable blank to use the default. Enter one argument per line.</p>
+        <div class="agents">
+          <span></span><span>Executable</span><span>Arguments</span>
+          <template v-for="id in agentIds" :key="id">
+            <strong>{{ labels[id] ?? id }}</strong>
+            <input
+              v-model="bins[id]"
+              class="re-input"
+              type="text"
+              :disabled="submitting"
+              spellcheck="false"
+              autocorrect="off"
+              autocapitalize="off"
+              :placeholder="id === 'claude-code' ? 'claude' : id"
+              :aria-label="`${labels[id] ?? id} executable`"
+              :data-testid="`bin-${id}`"
+            />
+            <textarea
+              v-model="argsText[id]"
+              class="re-textarea"
+              rows="2"
+              :disabled="submitting"
+              spellcheck="false"
+              autocorrect="off"
+              autocapitalize="off"
+              placeholder="Optional"
+              :aria-label="`${labels[id] ?? id} arguments`"
+              :data-testid="`args-${id}`"
+            />
+          </template>
+        </div>
+      </form>
+      <p v-else-if="!error" role="status">Loading settings…</p>
+    </div>
+    <footer class="re-dialog__footer">
+      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-else role="status">
+        {{ saved ? "Settings saved." : "Appearance changes apply immediately." }}
+      </p>
+      <button
+        v-if="initial"
         class="re-button"
         data-variant="brand"
+        form="config"
         type="submit"
-        :disabled="submitting"
+        :disabled="!dirty || submitting"
         data-testid="settings-save"
       >
-        Save
+        {{ submitting ? "Saving…" : "Save changes" }}
       </button>
-      <p class="muted settings__note">Terminal colours: edit <code>theme</code> in config.json.</p>
-    </form>
-  </section>
+    </footer>
+  </dialog>
 </template>
 
 <style scoped>
-.view-title {
-  margin: 0 0 0.25rem;
-  font-size: 1.2rem;
+.re-dialog {
+  width: min(92vw, 640px);
+  max-block-size: 92vh;
+  margin: auto;
+  border-radius: 18px;
+  background: var(--re-color-bg);
+  container-type: inline-size;
 }
-.muted {
+header,
+footer {
+  padding: 14px 24px;
+}
+h2 {
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -0.035em;
+}
+.re-dialog__body {
+  padding: 20px 24px 25px;
+}
+.terminal {
+  border-block: 1px solid var(--re-color-border);
+  padding: 18px 0;
+  margin: 22px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.terminal input {
+  width: 82px;
+}
+label,
+h3 {
+  font-weight: 600;
+  font-size: 14px;
+}
+p,
+.agents > span {
   color: var(--re-color-text-muted);
+  font-size: 13px;
 }
-.error {
+h3 + p {
+  margin: 3px 0 14px;
+}
+.agents {
+  display: grid;
+  grid-template-columns: 100px repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  align-items: baseline;
+}
+.agents strong {
+  font-weight: 500;
+  font-size: 13px;
+}
+.re-input,
+.re-textarea {
+  font-size: 13px;
+  border-radius: 8px;
+  background: var(--re-color-surface);
+  width: 100%;
+  min-width: 0;
+}
+.re-textarea {
+  min-height: 52px;
+  line-height: 1.4;
+  padding-block: 7px;
+}
+footer {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+footer p {
+  font-size: 12px;
+}
+[role="alert"] {
   color: var(--re-color-danger-text);
 }
-.settings {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  max-width: 40rem;
-}
-.settings__agent {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  border: 1px solid var(--re-color-border);
-  border-radius: var(--re-radius-md, 6px);
-  padding: 0.75rem;
-}
-.settings__field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-.settings__note {
-  font-size: 0.8rem;
+@container (width < 530px) {
+  .agents {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .agents strong {
+    grid-column: 1/-1;
+  }
+  .agents span:first-child {
+    display: none;
+  }
+  footer {
+    padding: 14px;
+  }
 }
 </style>

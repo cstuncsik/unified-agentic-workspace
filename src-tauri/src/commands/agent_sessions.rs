@@ -8,12 +8,13 @@ use rusqlite::Connection;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::engine::Engine;
 use crate::models::agent_session::{self, AgentSession};
 use crate::models::provider_account::{self, ProviderAccount};
 use crate::models::{coding_workspace, event};
 use crate::services::agent::{self, pty, sdk, AgentAdapter};
 use crate::services::config;
-use crate::services::keystore::{self, KeyStore, KeyStoreError};
+use crate::services::keystore::{KeyStore, KeyStoreError};
 use crate::util::new_id;
 
 /// A live agent process: an interactive PTY or a headless SDK sidecar.
@@ -55,18 +56,6 @@ pub fn validate_account_required(
         return Err("This agent requires a provider account".into());
     }
     Ok(())
-}
-
-/// Base directory for session transcripts: `UAW_TRANSCRIPTS_DIR` or
-/// `<app_data_dir>/transcripts`.
-fn transcripts_base(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("UAW_TRANSCRIPTS_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
-    app.path()
-        .app_data_dir()
-        .map(|d| d.join("transcripts"))
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -111,7 +100,8 @@ pub fn list_account_models(
     if account.provider != "anthropic" {
         return Err("Model listing is only supported for Anthropic accounts".into());
     }
-    let key = match keystore::resolve().get(&account.keychain_ref) {
+    let store = app.state::<Engine>().profile().keystore();
+    let key = match store.get(&account.keychain_ref) {
         Ok(Some(k)) => k,
         Ok(None) => return Err("Stored key for this account is missing".into()),
         Err(KeyStoreError::NoBackend) => {
@@ -204,7 +194,8 @@ pub fn start_agent_session(
         return Err(format!("Unknown agent adapter '{adapter_id}'"));
     };
 
-    let store = keystore::resolve();
+    let engine = app.state::<Engine>();
+    let store = engine.profile().keystore();
 
     // Resolve the worktree + workspace AND load/validate the chosen account under
     // one lock, then release before any keychain IO or spawn.
@@ -228,7 +219,7 @@ pub fn start_agent_session(
 
     let id = new_id();
     // Prepare the transcript file (shared by both runtimes).
-    let base = transcripts_base(&app)?;
+    let base = engine.profile().transcripts();
     std::fs::create_dir_all(&base).map_err(|e| format!("failed to create transcripts dir: {e}"))?;
     let transcript_path = base.join(format!("{id}.log"));
     let transcript_str = transcript_path.to_string_lossy().to_string();
@@ -257,7 +248,7 @@ pub fn start_agent_session(
     // Per-agent bin/args from the user config. UAW_AGENT_BIN is read HERE (command
     // boundary, not in services/) and still overrides the bin so e2e can inject a
     // fake program. The SDK adapter returned above, so config never reaches it.
-    let (cfg, _warning) = crate::commands::config::load(&app);
+    let (cfg, _warning) = engine.read_config();
     let cfg_agent = cfg.agents.get(adapter.id);
     let env_bin = std::env::var("UAW_AGENT_BIN").ok();
     let program = config::pick_program(

@@ -5,7 +5,7 @@ use tauri::State;
 
 use crate::models::provider_account::{self, ProviderAccount};
 use crate::models::workspace;
-use crate::services::keystore::{self, KeyStore, KeyStoreError};
+use crate::services::keystore::{KeyStore, KeyStoreError};
 use crate::util::new_id;
 
 /// Providers a user may register in this slice.
@@ -74,13 +74,14 @@ pub fn create_provider_account_inner(
 
 #[tauri::command]
 pub fn create_provider_account(
+    engine: State<'_, crate::engine::Engine>,
     state: State<'_, Mutex<Connection>>,
     workspace_id: String,
     provider: String,
     display_name: String,
     api_key: String,
 ) -> Result<ProviderAccount, String> {
-    let store = keystore::resolve();
+    let store = engine.profile().keystore();
     let conn = state.lock().map_err(|e| e.to_string())?;
     create_provider_account_inner(
         &conn,
@@ -123,10 +124,11 @@ pub fn delete_provider_account_inner(
 
 #[tauri::command]
 pub fn delete_provider_account(
+    engine: State<'_, crate::engine::Engine>,
     state: State<'_, Mutex<Connection>>,
     id: String,
 ) -> Result<bool, String> {
-    let store = keystore::resolve();
+    let store = engine.profile().keystore();
     let conn = state.lock().map_err(|e| e.to_string())?;
     delete_provider_account_inner(&conn, store.as_ref(), &id)
 }
