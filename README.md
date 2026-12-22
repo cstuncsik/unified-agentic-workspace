@@ -2,6 +2,10 @@
 
 Unified Agentic Workspace.
 
+**Planning UAW 1.0** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md)
+
+The 1.0 plan covers a desktop assistant for chat, projects, coding and scheduled work with your own providers. The sections below describe the original 0.1 project and its development setup.
+
 UAW is a local desktop workspace for research, planning, documentation, coding agents, git worktrees, automations, and review-first development.
 
 The product goal is to bridge two workflows that are usually split across separate tools:

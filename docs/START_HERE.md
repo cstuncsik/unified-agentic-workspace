@@ -1,5 +1,9 @@
 # Start Here
 
+For **UAW 1.0**, read the [product requirements](v1/PRD.md), [technical architecture](v1/TECHNICAL_ARCHITECTURE.md) and [implementation roadmap](v1/IMPLEMENTATION_ROADMAP.md) in order. These supersede the original product direction for future work. The remainder of this page is the historical 0.1 brief.
+
+## Original project brief
+
 This is the starting context for UAW: Unified Agentic Workspace.
 
 UAW is a greenfield local desktop product. It should be designed around workspaces, durable project memory, document artifacts, coding sessions, isolated git worktrees, automations, and review workflows from day one.
