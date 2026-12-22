@@ -1,7 +1,6 @@
 import { ref } from "vue";
 import { defineStore } from "pinia";
 import type { CodingWorkspace, WorktreeDiff } from "../types/codingWorkspace";
-import type { Review } from "../types/review";
 import type { CreateCodingWorkspaceInput } from "../api/codingWorkspaces";
 import * as api from "../api/codingWorkspaces";
 
@@ -60,14 +59,6 @@ export const useCodingWorkspacesStore = defineStore("codingWorkspaces", () => {
     }
   }
 
-  async function markReady(id: string) {
-    const cw = await api.markCodingWorkspaceReadyForReview(id);
-    if (cw) {
-      const i = list.value.findIndex((c) => c.id === id);
-      if (i >= 0) list.value[i] = cw;
-    }
-  }
-
   async function discard(id: string, force: boolean) {
     await api.discardCodingWorkspace(id, force);
     list.value = list.value.filter((c) => c.id !== id);
@@ -76,17 +67,5 @@ export const useCodingWorkspacesStore = defineStore("codingWorkspaces", () => {
     diffs.value = next;
   }
 
-  async function complete(id: string, runCheck = true): Promise<Review> {
-    const review = await api.completeCodingWorkspace(id, runCheck);
-    // Completion deterministically moves the workspace to needs-review.
-    const i = list.value.findIndex((c) => c.id === id);
-    if (i >= 0) list.value[i] = { ...list.value[i], status: "needs-review" };
-    return review;
-  }
-
-  async function recheck(reviewId: string): Promise<Review> {
-    return api.recheckCodingWorkspace(reviewId);
-  }
-
-  return { list, loading, error, diffs, load, create, refreshDiff, markReady, discard, complete, recheck };
+  return { list, loading, error, diffs, load, create, refreshDiff, discard };
 });

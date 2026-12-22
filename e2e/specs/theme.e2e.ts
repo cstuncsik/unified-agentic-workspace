@@ -1,38 +1,42 @@
 import { browser, $, expect } from "@wdio/globals";
 
-const rootClass = () => browser.execute(() => document.documentElement.className.trim());
-const stored = () => browser.execute(() => localStorage.getItem("uaw.theme"));
+const palette = () =>
+  browser.execute(() => ({
+    background: getComputedStyle(document.body).backgroundColor,
+    scheme: getComputedStyle(document.body).colorScheme,
+    stored: localStorage.getItem("uaw.v1.theme"),
+    lightSystem: window.matchMedia("(prefers-color-scheme: light)").matches,
+  }));
 
-describe("theme toggle", () => {
+describe("appearance", () => {
   before(async () => {
-    await (await $("h1")).waitForExist({ timeout: 30_000 });
+    await (await $("h1")).waitForDisplayed({ timeout: 30_000 });
   });
 
-  it("defaults to dark renascent on first launch", async () => {
-    expect(await rootClass()).toBe("theme-renascent-dark");
+  it("defaults to dark Renascent with the brand gradient", async () => {
+    expect((await palette()).scheme).toBe("dark");
+    const gradient = await browser.execute(
+      () =>
+        getComputedStyle(document.querySelector('.re-button[data-variant="brand"]')!)
+          .backgroundImage,
+    );
+    expect(gradient).toContain("gradient");
   });
 
-  it("renders the renascent brand gradient on primary CTAs", async () => {
-    const bgImage = await browser.execute(() => {
-      const btn = document.querySelector('.re-button[data-variant="brand"]');
-      return btn ? getComputedStyle(btn).backgroundImage : "none";
-    });
-    expect(bgImage).toContain("gradient");
-  });
+  it("updates actual screen colors and saves light, dark and system separately", async () => {
+    const dark = await palette();
+    await $("button*=Settings").click();
+    await $('[data-testid="theme-light"]').click();
+    const light = await palette();
+    expect(light.stored).toBe("light");
+    expect(light.scheme).toBe("light");
+    expect(light.background).not.toBe(dark.background);
 
-  it("switches Light / Dark / System and persists the choice", async () => {
-    const select = await $('[aria-label="Theme"]');
-
-    await select.selectByAttribute("value", "light");
-    await browser.waitUntil(async () => (await rootClass()) === "theme-renascent-light");
-    expect(await stored()).toBe("light");
-
-    await select.selectByAttribute("value", "dark");
-    await browser.waitUntil(async () => (await rootClass()) === "theme-renascent-dark");
-    expect(await stored()).toBe("dark");
-
-    await select.selectByAttribute("value", "system");
-    await browser.waitUntil(async () => (await rootClass()) === "theme-renascent");
-    expect(await stored()).toBe("system");
+    await $('[data-testid="theme-dark"]').click();
+    expect(await palette()).toEqual(dark);
+    await $('[data-testid="theme-system"]').click();
+    const system = await palette();
+    expect(system.stored).toBe("system");
+    expect(system.background).toBe(system.lightSystem ? light.background : dark.background);
   });
 });

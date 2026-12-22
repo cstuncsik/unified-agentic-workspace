@@ -1,4 +1,4 @@
-/** Git-ref-safe branch slug, mirroring the backend services/dispatch.rs::slugify_branch. */
+/** Git-ref-safe branch slug. */
 export function slugifyBranch(title: string): string {
   return title
     .toLowerCase()

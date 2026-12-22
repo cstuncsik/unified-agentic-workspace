@@ -1,15 +1,15 @@
 import { browser, $, expect } from "@wdio/globals";
 import * as fs from "node:fs";
 
-const CONFIG = process.env.UAW_CONFIG_PATH as string;
+import path from "node:path";
+
+const CONFIG = path.join(process.env.UAW_TEST_DATA_DIR!, "v1", "config.json");
 
 /**
- * Config Settings Page (Slice ②) end-to-end: saving the form must MERGE into
+ * Saving the form must MERGE into
  * config.json (services/config.rs::merge_edits) — a hand-edited theme and any
  * unknown top-level key survive untouched, and the args textarea's newline
  * split/blank-drop/space-in-arg-intact contract holds at the file level.
- * SettingsView is app-global (rendered whenever activeView === 'settings',
- * independent of any workspace), so this needs no project/repo fixture.
  */
 describe("settings", () => {
   before(async () => {
@@ -36,14 +36,12 @@ describe("settings", () => {
     await (await $('[data-testid="args-claude-code"]')).waitForExist({ timeout: 10_000 });
 
     // The form is seeded from the file (proves the get_config_for_edit round-trip).
-    expect(await (await $('[data-testid="bin-claude-code"]')).getValue()).toBe(
-      "/usr/local/bin/cc",
-    );
+    expect(await (await $('[data-testid="bin-claude-code"]')).getValue()).toBe("/usr/local/bin/cc");
     expect(await (await $('[data-testid="args-codex"]')).getValue()).toBe("--pre");
 
     // Set the textarea via the DOM + a real "input" event: wdio's setValue treats
     // "\n" as Enter and can collapse blank lines, which would hide the very
-    // blank-line-drop behaviour this test needs to prove (see dispatch.e2e.ts).
+    // blank-line-drop behaviour this test needs to prove.
     await browser.execute((val) => {
       const ta = document.querySelector(
         '[data-testid="args-claude-code"]',
@@ -55,11 +53,7 @@ describe("settings", () => {
     }, "--uaw-set\n\n--msg hello there");
     await (await $('[data-testid="font-size"]')).setValue("16");
 
-    // A lingering toast can sit over the Save button and intercept a native
-    // click; dispatch straight to the element's handler instead.
-    await browser.execute(() =>
-      (document.querySelector('[data-testid="settings-save"]') as HTMLButtonElement)?.click(),
-    );
+    await $('[data-testid="settings-save"]').click();
 
     // Poll one "file rewritten" signal; the real assertions are the expects below.
     await browser.waitUntil(
@@ -80,5 +74,26 @@ describe("settings", () => {
     // Untouched fields round-trip losslessly (seeded → form → Save → file).
     expect(cfg.agents["claude-code"].bin).toBe("/usr/local/bin/cc");
     expect(cfg.agents.codex.args).toEqual(["--pre"]);
+  });
+
+  it("protects malformed config and treats an empty file as editable defaults", async () => {
+    await $('[aria-label="Close settings"]').click();
+    fs.writeFileSync(CONFIG, "{");
+    await $("button*=Settings").click();
+    await expect($('[role="alert"]')).toHaveText(expect.stringContaining("invalid"));
+    await expect($('[data-testid="settings-save"]')).not.toExist();
+    await $('[aria-label="Close settings"]').click();
+    expect(fs.readFileSync(CONFIG, "utf8")).toBe("{");
+
+    fs.writeFileSync(CONFIG, "  ");
+    await $("button*=Settings").click();
+    await expect($('[data-testid="font-size"]')).toHaveValue("13");
+    await $('[data-testid="font-size"]').setValue("19");
+    await $('[aria-label="Close settings"]').click();
+    await $('[data-testid="confirm-dialog"] button[data-variant="ghost"]').click();
+    await expect($('[data-testid="font-size"]')).toHaveValue("19");
+    await $('[data-testid="settings-save"]').click();
+    await expect($('[role="status"]')).toHaveText("Settings saved.");
+    expect(JSON.parse(fs.readFileSync(CONFIG, "utf8")).terminal.fontSize).toBe(19);
   });
 });

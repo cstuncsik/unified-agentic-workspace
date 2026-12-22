@@ -11,23 +11,24 @@ watch(open, (isOpen) => {
   if (isOpen && !el.open) el.showModal();
   if (!isOpen && el.open) el.close();
 });
-
-// Backdrop/Esc close resolves as cancel.
-function onClose() {
-  if (open.value) settle(false);
-}
 </script>
 
 <template>
-  <dialog ref="dialog" class="re-dialog" data-testid="confirm-dialog" @close="onClose">
+  <dialog
+    ref="dialog"
+    class="re-dialog"
+    aria-labelledby="confirm-title"
+    data-testid="confirm-dialog"
+    @cancel.prevent="settle(false)"
+  >
     <header class="re-dialog__header">
-      <h2 class="re-dialog__title">{{ title }}</h2>
+      <h2 id="confirm-title" class="re-dialog__title">{{ title }}</h2>
     </header>
     <div class="re-dialog__body">
       <p>{{ message }}</p>
     </div>
     <div class="re-dialog__footer">
-      <button type="button" class="re-button" data-variant="ghost" @click="settle(false)">
+      <button autofocus type="button" class="re-button" data-variant="ghost" @click="settle(false)">
         Cancel
       </button>
       <button type="button" class="re-button" data-variant="danger" @click="settle(true)">

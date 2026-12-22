@@ -5,10 +5,13 @@ import os from "node:os";
 import fs from "node:fs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const windows = process.platform === "win32";
 
-// The real built debug binary the WebDriver session drives. Overridable so CI or
-// a packaged path can point elsewhere; defaults to the cargo debug output.
-const application = process.env.UAW_BIN ?? path.resolve(__dirname, "src-tauri/target/debug/uaw");
+// The test data override and file keystore require a debug build.
+const application = path.resolve(
+  process.env.UAW_BIN ??
+    path.join(__dirname, "src-tauri/target/debug", windows ? "uaw.exe" : "uaw"),
+);
 
 let tauriDriver: ChildProcess | undefined;
 let sessionDir: string | undefined;
@@ -42,34 +45,76 @@ export const config: WebdriverIO.Config = {
     }
   },
 
-  // Runs in each spec file's worker process. Give every spec a FRESH db +
-  // worktrees dir so specs are hermetic (no state leaks across spec files).
-  // The dir is derived per-worker from the spec path because module state set in
-  // onPrepare (the launcher process) is not shared with workers. The app reads
-  // these env vars at startup; set them before spawning tauri-driver, which
-  // launches the app and inherits this environment.
-  beforeSession: (_config, _capabilities, specs: string[]) => {
+  // This hook runs once per spec worker before Mocha loads the test module.
+  // Keep the same disposable profile and webview storage across reloadSession().
+  beforeSession: (_config, capabilities, specs: string[]) => {
     const specName = path.basename(specs?.[0] ?? "spec").replace(/[^a-z0-9]+/gi, "-");
     sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), `uaw-e2e-${specName}-`));
-    process.env.UAW_DB_PATH = path.join(sessionDir, "uaw.sqlite");
-    process.env.UAW_WORKTREES_DIR = path.join(sessionDir, "worktrees");
-    process.env.UAW_TRANSCRIPTS_DIR = path.join(sessionDir, "transcripts");
-    process.env.UAW_CONFIG_PATH = path.join(sessionDir, "config.json");
-    process.env.UAW_AGENT_BIN = "/tmp/uaw-fake-agent";
-    // Debug binary only: select a hermetic file-backed keystore so the test app
-    // never touches the real OS keychain.
-    process.env.UAW_KEYSTORE_DIR = path.join(sessionDir, "keystore");
-    process.env.UAW_AGENT_SDK_SIDECAR = "/tmp/uaw-fake-sdk";
-    process.env.UAW_AGENT_SDK_MODELS = "/tmp/uaw-fake-list-models";
-    process.env.UAW_DISABLE_UPDATER = "1";
-    // Scrub any ambient provider keys so the account-injection spec is hermetic:
-    // a Default (no-account) session must reach the agent with NO key in its env,
-    // and an account session's KEY:set must be the injected key, not a host leak.
-    delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.OPENAI_API_KEY;
+    const data = path.join(sessionDir, "data");
+    const base = path.join(data, "io.n8n.uaw");
+    fs.mkdirSync(base, { recursive: true });
+    process.env.UAW_TEST_DATA_DIR = base;
+
+    // Only forward the environment needed by the desktop and driver. In
+    // particular, don't pass provider keys or the user's home to the app.
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      DISPLAY: process.env.DISPLAY,
+      XAUTHORITY: process.env.XAUTHORITY,
+      LANG: process.env.LANG,
+      WEBKIT_DISABLE_COMPOSITING_MODE: process.env.WEBKIT_DISABLE_COMPOSITING_MODE,
+      WEBKIT_DISABLE_DMABUF_RENDERER: process.env.WEBKIT_DISABLE_DMABUF_RENDERER,
+      HOME: sessionDir,
+      XDG_DATA_HOME: data,
+      XDG_CONFIG_HOME: path.join(sessionDir, "config"),
+      XDG_CACHE_HOME: path.join(sessionDir, "cache"),
+      XDG_RUNTIME_DIR: sessionDir,
+      UAW_TEST_DATA_DIR: base,
+      // Simulate stale 0.1 overrides. New code must ignore all five.
+      UAW_DB_PATH: path.join(base, "uaw.sqlite"),
+      UAW_CONFIG_PATH: path.join(base, "config.json"),
+      UAW_WORKTREES_DIR: path.join(base, "worktrees"),
+      UAW_TRANSCRIPTS_DIR: path.join(base, "transcripts"),
+      UAW_KEYSTORE_DIR: path.join(base, "keystore"),
+    };
+
+    if (windows) {
+      Object.assign(env, {
+        SystemRoot: process.env.SystemRoot,
+        TEMP: sessionDir,
+        TMP: sessionDir,
+        USERPROFILE: sessionDir,
+        APPDATA: data,
+        LOCALAPPDATA: path.join(sessionDir, "local"),
+        WEBVIEW2_USER_DATA_FOLDER: path.join(sessionDir, "webview2"),
+      });
+    }
+    if (process.platform === "linux" && specs.some((file) => file.endsWith("restart.e2e.ts"))) {
+      // tauri-driver needs WebKitWebDriver on PATH. Give only the actual app
+      // an empty search path, no checkout, and a tripwire for login discovery.
+      env.SHELL = path.join(sessionDir, "sh");
+      env.UAW_BINARY = application;
+      fs.writeFileSync(env.SHELL, '#!/bin/sh\necho login > "$UAW_TEST_DATA_DIR/command-ran"\n', {
+        mode: 0o700,
+      });
+      const launcher = path.join(sessionDir, "launch");
+      fs.writeFileSync(
+        launcher,
+        `#!/bin/sh
+set -eu
+cd "$HOME"
+export PATH="$HOME/empty"
+echo $$ >> "$UAW_TEST_DATA_DIR/launches"
+exec "$UAW_BINARY" "$@"
+`,
+        { mode: 0o700 },
+      );
+      Object.assign(capabilities, { "tauri:options": { application: launcher } });
+    }
 
     // tauri-driver listens on :4444 and forwards to the platform WebDriver.
     tauriDriver = spawn("tauri-driver", [], {
+      env,
       stdio: [null, process.stdout, process.stderr],
     });
   },

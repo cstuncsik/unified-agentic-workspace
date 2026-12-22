@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -6,24 +6,10 @@ use rusqlite::Connection;
 use tauri::{AppHandle, Manager, State};
 
 use crate::models::coding_workspace::{self, CodingWorkspace};
-use crate::models::event;
-use crate::models::review::{self, Review};
 use crate::models::{project, repository};
 use crate::services::git::{self, WorktreeDiff};
 use crate::services::{check, completion, review as review_svc};
 use crate::util::new_id;
-
-/// Base directory for generated worktrees. `UAW_WORKTREES_DIR` overrides it (used
-/// by e2e); otherwise an app-controlled `<app_data_dir>/worktrees`.
-fn worktrees_base(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("UAW_WORKTREES_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
-    app.path()
-        .app_data_dir()
-        .map(|d| d.join("worktrees"))
-        .map_err(|e| e.to_string())
-}
 
 #[tauri::command]
 pub fn list_coding_workspaces(
@@ -85,7 +71,7 @@ pub fn create_worktree_inner(
     };
 
     let id = new_id();
-    let base = worktrees_base(app)?;
+    let base = app.state::<crate::engine::Engine>().profile().worktrees();
     std::fs::create_dir_all(&base).map_err(|e| format!("failed to create worktrees dir: {e}"))?;
     let worktree_path = base.join(&id);
 
@@ -176,8 +162,7 @@ pub fn discard_coding_workspace(
 const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The computed fields of a review: the diff snapshot plus (optionally) the
-/// project's check outcome. No DB, no lock — the testable seam shared by
-/// `complete_coding_workspace` and `recheck_coding_workspace`.
+/// project's check outcome. No DB, no lock, no automatic review creation.
 struct ReviewFields {
     summary: String,
     status_short: String,
@@ -220,117 +205,6 @@ fn compute_review_fields(
         checks_ran: outcome.ran,
         checks_passed: outcome.passed(),
     })
-}
-
-#[tauri::command]
-pub fn complete_coding_workspace(
-    state: State<'_, Mutex<Connection>>,
-    coding_workspace_id: String,
-    run_check: bool,
-) -> Result<Review, String> {
-    // Resolve the workspace + worktree path + configured command under the lock,
-    // then release it before the (potentially slow) git + check work.
-    let (workspace_id, worktree_path, test_command) = {
-        let conn = state.lock().map_err(|e| e.to_string())?;
-        let Some(cw) =
-            coding_workspace::get(&conn, &coding_workspace_id).map_err(|e| e.to_string())?
-        else {
-            return Err(format!(
-                "Coding workspace '{coding_workspace_id}' does not exist"
-            ));
-        };
-        let test_command = project::get(&conn, &cw.project_id)
-            .map_err(|e| e.to_string())?
-            .and_then(|p| project::test_command_from_settings(&p.settings_json));
-        (cw.workspace_id, cw.worktree_path, test_command)
-    };
-
-    let fields =
-        compute_review_fields(Path::new(&worktree_path), test_command.as_deref(), run_check)?;
-
-    let review_id = new_id();
-    let payload = serde_json::json!({
-        "coding_workspace_id": coding_workspace_id,
-        "review_id": review_id,
-        "checks_ran": fields.checks_ran,
-        "checks_passed": fields.checks_passed,
-    })
-    .to_string();
-
-    // Persist the review, status move, and event together under one lock.
-    let conn = state.lock().map_err(|e| e.to_string())?;
-    let review = review::create(
-        &conn,
-        &review_id,
-        &workspace_id,
-        &coding_workspace_id,
-        &fields.summary,
-        &fields.status_short,
-        &fields.diff_stat,
-        &fields.files,
-        test_command.as_deref(),
-        &fields.test_output,
-        &fields.risk_notes,
-    )
-    .map_err(|e| e.to_string())?;
-    coding_workspace::update_status(&conn, &coding_workspace_id, "needs-review")
-        .map_err(|e| e.to_string())?;
-    event::create(
-        &conn,
-        &new_id(),
-        &workspace_id,
-        "coding_workspace.completed",
-        &payload,
-    )
-    .map_err(|e| e.to_string())?;
-
-    Ok(review)
-}
-
-/// Re-run the project's check command for an existing review and update it in place.
-/// The async second half of completion → review automation: the auto path creates the
-/// review instantly (`run_check=false`), then calls this to fill in check results
-/// without blocking the review's appearance.
-#[tauri::command]
-pub fn recheck_coding_workspace(
-    state: State<'_, Mutex<Connection>>,
-    review_id: String,
-) -> Result<Review, String> {
-    let (worktree_path, test_command) = {
-        let conn = state.lock().map_err(|e| e.to_string())?;
-        let Some(review) = review::get(&conn, &review_id).map_err(|e| e.to_string())? else {
-            return Err(format!("Review '{review_id}' does not exist"));
-        };
-        let Some(cw) = coding_workspace::get(&conn, &review.coding_workspace_id)
-            .map_err(|e| e.to_string())?
-        else {
-            return Err(format!(
-                "Coding workspace '{}' does not exist",
-                review.coding_workspace_id
-            ));
-        };
-        let test_command = project::get(&conn, &cw.project_id)
-            .map_err(|e| e.to_string())?
-            .and_then(|p| project::test_command_from_settings(&p.settings_json));
-        (cw.worktree_path, test_command)
-    };
-
-    let fields = compute_review_fields(Path::new(&worktree_path), test_command.as_deref(), true)?;
-
-    let conn = state.lock().map_err(|e| e.to_string())?;
-    review::update_results(
-        &conn,
-        &review_id,
-        &fields.summary,
-        &fields.status_short,
-        &fields.diff_stat,
-        &fields.files,
-        test_command.as_deref(),
-        &fields.test_output,
-        &fields.risk_notes,
-    )
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| format!("Review '{review_id}' does not exist"))
 }
 
 #[cfg(test)]

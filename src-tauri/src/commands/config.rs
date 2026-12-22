@@ -1,26 +1,12 @@
-//! Command-boundary glue for user config: resolves the path from `AppHandle` and
-//! reads it. The pure logic lives in `services::config`.
+//! IPC adapter. Only the engine chooses where profile settings are stored.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::State;
 
-use crate::services::config::{self, Config};
-
-/// The config path, or None if `app_data_dir()` can't resolve (never CWD-relative).
-fn config_file_path(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_data_dir().ok()?;
-    Some(config::config_path(std::env::var_os("UAW_CONFIG_PATH"), &dir))
-}
-
-pub fn load(app: &AppHandle) -> (Config, Option<String>) {
-    match config_file_path(app) {
-        Some(path) => config::read_config_at(&path),
-        None => (Config::default(), None),
-    }
-}
+use crate::engine::Engine;
+use crate::services::config;
 
 #[derive(Serialize)]
 // Intentional camelCase: matches xterm's `Terminal({ fontSize, theme })` option names — the
@@ -37,13 +23,15 @@ pub struct AppConfigOut {
     warning: Option<String>,
 }
 
-/// Terminal theme/font-size + a parse warning for the frontend. Deliberately NOT
-/// `agents` — no Slice ① reader, and Slice ② needs the raw file, not this merge.
+/// Terminal theme/font-size + a parse warning for the frontend.
 #[tauri::command]
-pub fn get_app_config(app: AppHandle) -> AppConfigOut {
-    let (cfg, warning) = load(&app);
+pub fn get_app_config(engine: State<'_, Engine>) -> AppConfigOut {
+    let (cfg, warning) = engine.read_config();
     AppConfigOut {
-        terminal: TerminalOut { font_size: cfg.terminal.font_size, theme: cfg.terminal.theme },
+        terminal: TerminalOut {
+            font_size: cfg.terminal.font_size,
+            theme: cfg.terminal.theme,
+        },
         warning,
     }
 }
@@ -59,19 +47,27 @@ pub struct ConfigForEdit {
 /// Editable config for the Settings form (per-agent bin/args + fontSize) + a
 /// parse warning so the form can flag an unparseable file up front.
 #[tauri::command]
-pub fn get_config_for_edit(app: AppHandle) -> ConfigForEdit {
-    let (cfg, warning) = load(&app);
+pub fn get_config_for_edit(engine: State<'_, Engine>) -> ConfigForEdit {
+    let (cfg, warning) = engine.read_config();
     let (agents, font_size) = config::edit_view(&cfg);
-    ConfigForEdit { agents, font_size, warning }
+    ConfigForEdit {
+        agents,
+        font_size,
+        warning,
+    }
 }
 
 /// Merge the edited fields into config.json (preserving theme/unknown keys) and
 /// return the merged terminal config for live-apply. Err (validation or fs)
 /// rejects the invoke; the frontend catches it.
 #[tauri::command]
-pub fn save_config(app: AppHandle, edits: config::EditConfig) -> Result<TerminalOut, String> {
-    let path = config_file_path(&app)
-        .ok_or_else(|| "could not resolve the config directory".to_string())?;
-    let terminal = config::save_at(&path, &edits)?;
-    Ok(TerminalOut { font_size: terminal.font_size, theme: terminal.theme })
+pub fn save_config(
+    engine: State<'_, Engine>,
+    edits: config::EditConfig,
+) -> Result<TerminalOut, String> {
+    let terminal = engine.save_config(&edits)?;
+    Ok(TerminalOut {
+        font_size: terminal.font_size,
+        theme: terminal.theme,
+    })
 }
