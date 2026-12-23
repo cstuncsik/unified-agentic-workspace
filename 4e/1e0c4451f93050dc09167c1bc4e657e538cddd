@@ -1,0 +1,69 @@
+e2e/chat.ts
+  s_e20e19014e5c0a::t_0a817dff6bb22f 1-64
+package.json
+  s_e20e19014e5c0a::t_64d961b7d641f2 4
+src-tauri/Cargo.lock
+  s_e20e19014e5c0a::t_50475ad3891bdd 4711
+src-tauri/Cargo.toml
+  s_e20e19014e5c0a::t_f01321e9cb4795 3
+src-tauri/src/chat/context.rs
+  s_e20e19014e5c0a::t_508d858fcd063e 61-72,80,89,91,93,97-109,111-112,114-117,119-125,136,139-145
+src-tauri/src/chat/history.rs
+  s_e20e19014e5c0a::t_6a9f832ef81da0 1-286
+src-tauri/src/chat/mod.rs
+  s_e20e19014e5c0a::t_b720a1bc24f3cf 4,15,31-33,37-38,75,79-95,99,102,118-121,284
+src-tauri/src/chat/store.rs
+  s_e20e19014e5c0a::t_d3c11c506f32d3 2,6,8,18-20,25-34,40-47,49-54,63-68,70-71,75,77,88-91,94-106,109,113,164,176,180-196,198-202,204-206
+src-tauri/src/chat/tests.rs
+  s_e20e19014e5c0a::t_35862c5789be78 25-30,385-386
+src-tauri/src/chat/tests/history.rs
+  s_e20e19014e5c0a::t_718eddba6be56b 1-576
+src-tauri/src/commands/chat.rs
+  s_e20e19014e5c0a::t_431c1f8cf9314b 2,11-55
+src-tauri/src/db/chat/0004_history.sql
+  s_e20e19014e5c0a::t_b5b908d2c1dc79 1-81
+src-tauri/src/db/mod.rs
+  s_e20e19014e5c0a::t_cbb060e1ef364b 17,184-283
+src-tauri/src/lib.rs
+  s_e20e19014e5c0a::t_b6fda2c663ffdc 30-35
+src-tauri/tauri.conf.json
+  s_e20e19014e5c0a::t_6fc4a08ea71a95 4
+src/api/chat.ts
+  s_e20e19014e5c0a::t_fe00f789f94516 2-11,15-23
+src/components/ChatActions.vue
+  s_e20e19014e5c0a::t_5e5788f5fb0ab9 1-175
+src/components/ChatActivity.vue
+  s_e20e19014e5c0a::t_acfd5c439a1313 1-88
+src/components/ChatDetails.vue
+  s_e20e19014e5c0a::t_1ceecba657a46f 42,47-48
+src/components/ChatPath.vue
+  s_e20e19014e5c0a::t_4ff70192372eda 1-147
+src/components/ChatTranscript.vue
+  s_e20e19014e5c0a::t_542984ee3ce6c6 3,7,26-36,39,67-77,113-147
+src/shortcuts.ts
+  s_e20e19014e5c0a::t_fbcf2a14e4e91f 5
+src/types/chat.ts
+  s_e20e19014e5c0a::t_04243bc43ea5a9 24-27,37-42,45,53-60,63-73,75-77
+src/utils/chatPath.ts
+  s_e20e19014e5c0a::t_bb986e50dc4b36 1-11
+src/utils/chatTree.ts
+  s_e20e19014e5c0a::t_287b12efcbcf4f 1-60
+tests/shell.test.ts
+  s_e20e19014e5c0a::t_91606cfea23210 9,32,40-43,52,54,71-76,81,100,114,144,149,168,173,188,192,202,220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4e1e0c4451f93050dc09167c1bc4e657e538cddd",
+  "prompts": {},
+  "sessions": {
+    "s_e20e19014e5c0a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f8f7ecf6-3a72-4e36-b009-8326a506ee62",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
