@@ -5,6 +5,8 @@ import {
   CornerDownRight,
   Ellipsis,
   GitFork,
+  Folder,
+  MessageCircleDashed,
   MessageSquare,
   PanelLeft,
   Plus,
@@ -13,6 +15,7 @@ import {
   Star,
   X,
 } from "@lucide/vue";
+import { useLibraryStore } from "../stores/library";
 import { useChatStore } from "../stores/chat";
 import { useChatSearch } from "../composables/useChatSearch";
 import { hint } from "../shortcuts";
@@ -24,11 +27,13 @@ import ChatActivity from "./ChatActivity.vue";
 const emit = defineEmits<{
   collapse: [];
   newChat: [];
+  temporary: [];
   open: [id: string, runId?: string];
   settings: [];
   created: [];
 }>();
 const chat = useChatStore();
+const library = useLibraryStore();
 const history = ref<HTMLElement>();
 const archiveOpen = ref(false);
 const menu = shallowRef<{ id: string; anchor: DOMRect }>();
@@ -189,6 +194,18 @@ function move(event: KeyboardEvent, row?: ChatRow) {
         <Plus :size="19" /> New chat <kbd aria-hidden="true">{{ hint("newChat") }}</kbd>
       </button>
       <button
+        class="re-button"
+        data-variant="ghost"
+        aria-label="Temporary chat"
+        title="Start a saved chat without memory"
+        @click="
+          clearSearch();
+          emit('temporary');
+        "
+      >
+        <MessageCircleDashed :size="18" /> Temporary chat
+      </button>
+      <button
         v-if="!searching"
         ref="searchButton"
         class="re-button"
@@ -242,6 +259,39 @@ function move(event: KeyboardEvent, row?: ChatRow) {
         </button>
       </template>
       <template v-else>
+        <div class="projects">
+          <h2>Projects</h2>
+          <button
+            class="re-button icon"
+            data-variant="ghost"
+            aria-label="New project"
+            title="New project"
+            @click="library.projectSheet = null"
+          >
+            <Plus :size="16" />
+          </button>
+        </div>
+        <button
+          v-for="project in library.projects"
+          :key="project.id"
+          class="re-button project"
+          data-variant="ghost"
+          :title="project.name"
+          :aria-label="'Open project ' + project.name"
+          :class="{ member: project.id === chat.summary?.projectId }"
+          @click="library.projectSheet = project.id"
+        >
+          <Folder :size="16" />
+          <span>{{ project.name }}</span>
+        </button>
+        <button
+          v-if="!library.projects.length"
+          class="re-button project empty"
+          data-variant="ghost"
+          @click="library.projectSheet = null"
+        >
+          <Folder :size="16" /> Create a project
+        </button>
         <template v-for="section in sections" :key="section.id">
           <button
             v-if="section.id === 'archived' && section.rows.length"
@@ -274,6 +324,7 @@ function move(event: KeyboardEvent, row?: ChatRow) {
               :class="{
                 active: section.id !== 'starred' && selected === row.chat.id,
                 nested: row.depth,
+                scoped: row.chat.projectId || row.chat.temporary,
               }"
               :style="{ '--depth': Math.min(row.depth, 5) }"
               @contextmenu.prevent="actions($event, row.chat.id)"
@@ -306,7 +357,19 @@ function move(event: KeyboardEvent, row?: ChatRow) {
                 <GitFork v-else-if="row.chat.relation === 'fork'" aria-label="Fork" :size="15" />
                 <CornerDownRight v-else-if="!row.branch && row.chat.parentId" :size="15" />
                 <MessageSquare v-else-if="!row.branch" :size="15" />
-                <span class="re-tree__label">{{ row.chat.preview }}</span>
+                <span class="re-tree__label"
+                  >{{ row.chat.preview }}
+                  <small v-if="row.chat.projectId || row.chat.temporary">
+                    {{
+                      [
+                        row.chat.temporary ? "Temporary" : "",
+                        row.chat.projectId && library.byId.get(row.chat.projectId)?.name,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    }}
+                  </small>
+                </span>
               </button>
               <ChatActivity
                 v-if="row.activity.length"
@@ -431,6 +494,52 @@ p {
   font-size: 13px;
   font-weight: 450;
   margin: 2px 0;
+}
+.projects {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 2px 3px 0;
+}
+.projects h2 {
+  margin: 0;
+}
+.projects .icon {
+  width: 28px;
+  height: 28px;
+}
+.project {
+  height: 34px;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 480;
+  padding-inline: 11px;
+}
+.project.empty,
+.project svg,
+.entry .re-tree__label small {
+  color: var(--re-color-text-muted);
+}
+.project.member,
+.project.member svg {
+  color: var(--accent);
+}
+.project span,
+.entry .re-tree__label small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.entry .re-tree__label small {
+  font-size: 11px;
+  font-weight: 420;
+  line-height: 1.45;
+}
+.re-tree__row.scoped {
+  height: 46px;
 }
 .nested::before {
   position: absolute;

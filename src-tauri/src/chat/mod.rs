@@ -1,7 +1,9 @@
-//! Local, text-only conversation engine. Replay and execution have distinct
+//! Local conversation engine. Replay and execution have distinct
 //! entry points. Only an explicit send can reach a provider.
 mod context;
+pub(crate) mod files;
 mod history;
+pub(crate) mod library;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -12,6 +14,7 @@ use crate::engine::Engine;
 use crate::providers::{self, Delta, Message};
 use crate::util::new_id;
 use context::Plan;
+pub use context::Review;
 pub use history::{ChatChange, SearchHit};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -29,6 +32,8 @@ const DATABASE: &str = "Could not save or load the conversation. Check disk spac
 pub struct SendInput {
     chat_id: Option<String>,
     fresh_from: Option<String>,
+    #[serde(default)]
+    fresh: bool,
     #[serde(default)]
     preserve_draft: bool,
     head: Option<String>,
@@ -63,17 +68,11 @@ impl Destination {
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
-pub struct Review {
-    #[serde(flatten)]
-    destination: Destination,
-    history: Vec<context::Part>,
-    prompt: String,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    project_id: Option<String>,
+    temporary: bool,
     id: String,
     preview: String,
     parent_id: Option<String>,
@@ -107,6 +106,7 @@ pub struct Chat {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Turn {
+    sources: Vec<context::Reference>,
     run_id: String,
     prompt: String,
     text: String,
@@ -229,6 +229,10 @@ impl Engine {
             .map_err(|_| "This variant is unavailable or still running.".into())
     }
 
+    pub fn inspect_chat(&self, input: &SendInput) -> Result<Review, String> {
+        Ok(Plan::inspect(&*self.connection()?, input)?.review)
+    }
+
     pub fn prepare_chat(&self, input: &SendInput) -> Result<Option<Review>, String> {
         let plan = Plan::build(&*self.connection()?, input)?;
         Ok(plan.confirm.then_some(plan.review))
@@ -280,20 +284,14 @@ impl Engine {
                 store::Pending {
                     chat: &chat,
                     run: &run,
-                    parent: plan.parent.as_deref(),
                     input: &input,
-                    destination: &plan.review.destination,
-                    context: plan
-                        .review
-                        .history
-                        .iter()
-                        .map(|part| part.id.as_str())
-                        .collect(),
+                    plan: &plan,
                 },
             )
             .map_err(|_| DATABASE)?;
             (plan, snapshot)
         };
+        drop(review); // Release the renderer's copy of any images before streaming.
         update(Update::Started(snapshot));
         let mut messages: Vec<_> = plan
             .review
@@ -304,6 +302,7 @@ impl Engine {
         messages.push(Message {
             role: "user".into(),
             content: input.prompt,
+            image: None,
         });
         let key = self.credential(&plan.account);
         let progress = Mutex::new(Progress::default());
@@ -317,7 +316,13 @@ impl Engine {
                     reasoning: input.reasoning.as_deref(),
                     messages: &messages,
                 };
-                let input_chars = messages.iter().map(|m| m.content.chars().count()).sum();
+                // A text approximation would undercount images. Prefer
+                // unavailable input and cost until the provider reports usage.
+                let input_chars = if messages.iter().any(|m| m.image.is_some()) {
+                    0
+                } else {
+                    messages.iter().map(|m| m.content.chars().count()).sum()
+                };
                 let measure = |p: &Progress| {
                     Usage::measure(
                         plan.account.provider,

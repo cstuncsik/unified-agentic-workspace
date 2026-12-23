@@ -48,7 +48,7 @@ export const config: WebdriverIO.Config = {
 
   // This hook runs once per spec worker before Mocha loads the test module.
   // Keep the same disposable profile and webview storage across reloadSession().
-  beforeSession: (_config, capabilities, specs: string[]) => {
+  beforeSession: (config, capabilities, specs: string[], cid) => {
     const specName = path.basename(specs?.[0] ?? "spec").replace(/[^a-z0-9]+/gi, "-");
     sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), `uaw-e2e-${specName}-`));
     const data = path.join(sessionDir, "data");
@@ -128,11 +128,19 @@ exec "$UAW_BINARY" "$@"
       Object.assign(capabilities, { "tauri:options": { application: launcher } });
     }
 
-    // tauri-driver listens on :4444 and forwards to the platform WebDriver.
-    tauriDriver = spawn("tauri-driver", [], {
-      env,
-      stdio: [null, process.stdout, process.stderr],
-    });
+    // A failed test can leave the previous WebKit process shutting down.
+    // Never attach a new spec to the previous worker's disposable profile.
+    const worker = Number(cid.split("-").at(-1));
+    const port = 4444 + 2 * worker;
+    config.port = port;
+    tauriDriver = spawn(
+      "tauri-driver",
+      ["--port", String(port), "--native-port", String(port + 1)],
+      {
+        env,
+        stdio: [null, process.stdout, process.stderr],
+      },
+    );
   },
 
   afterSession: () => {

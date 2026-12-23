@@ -1,5 +1,5 @@
 //! SQLite access stays synchronous. Transactions never span provider or keychain I/O.
-use super::{history, Chat, Destination, Draft, SendInput, Summary, Turn, Usage};
+use super::{files, history, Chat, Draft, Plan, SendInput, Summary, Turn, Usage};
 use crate::util::now_rfc3339;
 use rusqlite::{params, Connection, Result, Row};
 use serde::{de::DeserializeOwned, Serialize};
@@ -15,7 +15,7 @@ fn decode<T: DeserializeOwned>(row: &Row, col: &str) -> Result<T> {
 
 pub fn list(db: &Connection) -> Result<Vec<Summary>> {
     let mut q = db.prepare(
-        "SELECT c.id,c.title,c.parent_id,c.relation,c.fork_point,c.starred,c.archived,c.expanded,
+        "SELECT c.id,c.title,c.project_id,c.temporary,c.parent_id,c.relation,c.fork_point,c.starred,c.archived,c.expanded,
                 r.status,p.selected_chat IS c.id AS selected
          FROM conversations c CROSS JOIN local_profile p LEFT JOIN runs r ON c.head=r.id
          ORDER BY c.updated_at DESC, c.rowid DESC",
@@ -24,6 +24,8 @@ pub fn list(db: &Connection) -> Result<Vec<Summary>> {
         Ok(Summary {
             id: row.get("id")?,
             preview: row.get("title")?,
+            project_id: row.get("project_id")?,
+            temporary: row.get("temporary")?,
             parent_id: row.get("parent_id")?,
             relation: row.get("relation")?,
             fork_point: row.get("fork_point")?,
@@ -62,13 +64,13 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
          )
          SELECT f.source_run AS id,f.status,f.destination,f.usage,f.error,f.prompt,f.reply,
                 json_array(f.source_run) AS variants,1 AS inherited,
-                f.prompt_only,f.prompt_excluded,f.reply_excluded,f.position AS pos
+                f.prompt_only,f.prompt_excluded,f.reply_excluded,f.sources,f.position AS pos
          FROM fork_turns f WHERE f.conversation_id=?1
          UNION ALL
          SELECT r.id,r.status,r.destination,r.usage,r.error,p.body,coalesce(a.body,r.checkpoint),
                 (SELECT json_group_array(v.id ORDER BY v.rowid) FROM runs v
                   WHERE v.conversation_id=?1 AND v.parent IS r.parent),
-                0,0,0,0,-path.depth
+                0,0,0,0,r.sources,-path.depth
          FROM path JOIN runs r USING(id)
          JOIN message_parts p ON p.run_id=r.id AND p.role='user' AND p.position=0
          LEFT JOIN message_parts a ON a.run_id=r.id AND a.role='assistant' AND a.position=0
@@ -78,6 +80,7 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
         .query_map([id], |row| {
             Ok(Turn {
                 run_id: row.get("id")?,
+                sources: decode(row, "sources")?,
                 prompt: row.get("prompt")?,
                 text: row.get("reply")?,
                 status: row.get("status")?,
@@ -102,6 +105,15 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
                 turn.reply_excluded = !turn.text.is_empty()
                     && !shared.contains(&format!("{}/assistant", turn.run_id));
             }
+        }
+    }
+    // A different variant may have been selected when a message was
+    // excluded. Reflect those decisions in the transcript and fork snapshot.
+    let suppressed = exclusions(db, id)?;
+    if !suppressed.is_empty() {
+        for turn in &mut turns {
+            turn.prompt_excluded |= suppressed.contains(&format!("{}/user", turn.run_id));
+            turn.reply_excluded |= suppressed.contains(&format!("{}/assistant", turn.run_id));
         }
     }
     let mut q = db.prepare("SELECT usage FROM runs WHERE conversation_id=?1")?;
@@ -135,6 +147,12 @@ pub fn select(db: &Connection, id: &str, run: &str) -> Result<Chat> {
     load(db, id)
 }
 
+pub fn exclusions(db: &Connection, chat: &str) -> Result<HashSet<String>> {
+    let mut query = db.prepare_cached("SELECT part_id FROM exclusions WHERE chat_id=?1")?;
+    let rows = query.query_map([chat], |r| r.get(0))?;
+    rows.collect()
+}
+
 pub fn manifest(db: &Connection, run: &str) -> Result<Vec<String>> {
     db.query_row("SELECT context FROM runs WHERE id=?1", [run], |r| {
         decode(r, "context")
@@ -160,10 +178,8 @@ fn part(db: &Connection, run: &str, role: &str, body: &str) -> Result<()> {
 pub struct Pending<'a> {
     pub chat: &'a str,
     pub run: &'a str,
-    pub parent: Option<&'a str>,
+    pub plan: &'a Plan,
     pub input: &'a SendInput,
-    pub destination: &'a Destination,
-    pub context: Vec<&'a str>,
 }
 
 pub fn begin(db: &mut Connection, pending: Pending) -> Result<Chat> {
@@ -172,10 +188,8 @@ pub fn begin(db: &mut Connection, pending: Pending) -> Result<Chat> {
     let Pending {
         chat,
         run,
-        parent,
+        plan,
         input,
-        destination,
-        context,
     } = pending;
     let prompt = &input.prompt;
     // Consume exactly the submitted draft with the pending run. Newer typing,
@@ -195,28 +209,36 @@ pub fn begin(db: &mut Connection, pending: Pending) -> Result<Chat> {
         }
     }
     tx.execute(
-        "INSERT INTO conversations(id,head,updated_at,title) VALUES(?1,?2,?3,?4)
+        "INSERT INTO conversations(id,head,updated_at,title,temporary) VALUES(?1,?2,?3,?4,?5)
          ON CONFLICT(id) DO UPDATE SET head=excluded.head,updated_at=excluded.updated_at,
             title=CASE WHEN head IS NULL AND NOT manual_title AND relation!='fork'
                        THEN excluded.title ELSE title END",
-        params![chat, run, now, history::title(prompt)],
+        params![chat, run, now, history::title(prompt), plan.temporary],
     )?;
     if input.chat_id.is_none() {
         tx.execute("UPDATE local_profile SET selected_chat=?1", [chat])?;
     }
     tx.execute(
-        "INSERT INTO runs(id,conversation_id,parent,destination,context,status,usage,created_at)
-         VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)",
+        "INSERT INTO runs(id,conversation_id,parent,destination,context,status,usage,created_at,sources)
+         VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8)",
         params![
             run,
             chat,
-            parent,
-            json(destination)?,
-            json(&context)?,
+            plan.parent,
+            json(&plan.review.destination)?,
+            json(&plan.history_ids())?,
             json(&Usage::default())?,
-            now
+            now,
+            json(&plan.sources())?,
         ],
     )?;
+    files::record(&tx, run, &plan.file_ids())?;
+    for id in &plan.exclusions {
+        tx.execute(
+            "INSERT OR IGNORE INTO exclusions(chat_id,part_id) VALUES(?1,?2)",
+            [chat, id],
+        )?;
+    }
     part(&tx, run, "user", prompt)?;
     event(&tx, run, "pending")?;
     let snapshot = load(&tx, chat)?;
@@ -263,6 +285,7 @@ pub fn seal(
 
 /// Recovery is a local state transition. No adapter or credential access.
 pub fn recover(db: &mut Connection) -> Result<()> {
+    files::recover(db)?;
     let active = db
         .prepare("SELECT id,checkpoint,usage FROM runs WHERE status IN ('pending','streaming')")?
         .query_map([], |row| {

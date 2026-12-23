@@ -4,11 +4,13 @@ import {
   Archive,
   ArchiveRestore,
   CornerDownRight,
+  FolderInput,
   Pencil,
   Star,
   StarOff,
   Trash2,
 } from "@lucide/vue";
+import { useLibraryStore } from "../stores/library";
 import { useChatStore } from "../stores/chat";
 import type { ChatChange, RecentChat } from "../types/chat";
 import { useConfirm } from "../composables/useConfirm";
@@ -16,6 +18,9 @@ import { useConfirm } from "../composables/useConfirm";
 const props = defineProps<{ item: RecentChat; anchor: DOMRect }>();
 const emit = defineEmits<{ close: []; child: [id: string] }>();
 const chat = useChatStore();
+const library = useLibraryStore();
+const moving = ref(false);
+const project = ref(props.item.projectId ?? "");
 const { confirm } = useConfirm();
 const dialog = ref<HTMLDialogElement>();
 const title = ref(props.item.preview);
@@ -49,6 +54,17 @@ async function rename() {
   input.value?.select();
 }
 
+async function moveToProject() {
+  moving.value = true;
+  await nextTick();
+  dialog.value?.querySelector("select")?.focus();
+}
+
+async function applyMove() {
+  dialog.value?.close();
+  await chat.move(props.item.id, project.value || null);
+}
+
 function child() {
   dialog.value?.close();
   emit("child", props.item.id);
@@ -60,7 +76,7 @@ async function change(action: ChatChange) {
   if (
     action.kind === "delete" &&
     !(await confirm(
-      "This permanently removes the chat, its messages, variants and draft. Child chats become separate chats. Copies in forks and other drafts are kept.",
+      "This permanently removes the chat, its messages, variants and draft. Child chats become separate chats. Copies in forks, including referenced attachments, and other drafts are kept.",
       `Delete “${preview}”?`,
     ))
   )
@@ -72,12 +88,40 @@ async function change(action: ChatChange) {
 <template>
   <dialog
     ref="dialog"
-    :class="renaming ? 're-dialog' : 'menu'"
-    :aria-label="renaming ? 'Rename chat' : 'Chat actions'"
+    :class="renaming || moving ? 're-dialog' : 'menu'"
+    :aria-label="moving ? 'Move to project' : renaming ? 'Rename chat' : 'Chat actions'"
     @close="emit('close')"
     @click.self="dialog?.close()"
   >
-    <form v-if="renaming" @submit.prevent="change({ kind: 'rename', title })">
+    <form v-if="moving" @submit.prevent="applyMove">
+      <div class="re-dialog__body">
+        <label
+          >Move this chat to
+          <select v-model="project" aria-label="Chat project" class="re-input">
+            <option value="">No project</option>
+            <option v-for="p in library.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </label>
+        <p>
+          Only this chat moves. Future messages use the new project’s context. Earlier messages,
+          one-chat files and drafts stay with this chat.
+        </p>
+      </div>
+      <div class="re-dialog__footer">
+        <button type="button" class="re-button" data-variant="ghost" @click="dialog?.close()">
+          Cancel
+        </button>
+        <button
+          class="re-button"
+          data-variant="brand"
+          aria-label="Move chat"
+          :disabled="project === (item.projectId ?? '')"
+        >
+          Move chat
+        </button>
+      </div>
+    </form>
+    <form v-else-if="renaming" @submit.prevent="change({ kind: 'rename', title })">
       <label class="re-dialog__body"
         >Chat title
         <input
@@ -106,6 +150,14 @@ async function change(action: ChatChange) {
         <CornerDownRight :size="16" /> New child chat
       </button>
       <button class="re-menu__item" @click="rename"><Pencil :size="16" /> Rename</button>
+      <button
+        v-if="library.projects.length"
+        class="re-menu__item"
+        aria-label="Move to project"
+        @click="moveToProject"
+      >
+        <FolderInput :size="16" /> Move to project
+      </button>
       <button class="re-menu__item" @click="change({ kind: 'star', value: !item.starred })">
         <component :is="item.starred ? StarOff : Star" :size="16" />
         {{ item.starred ? "Unstar" : "Star" }}
@@ -169,7 +221,20 @@ async function change(action: ChatChange) {
   gap: 8px;
   font-weight: 600;
 }
-input {
+input,
+select,
+p {
   font-weight: 400;
+}
+p {
+  color: var(--re-color-text-muted);
+  font-size: 13px;
+}
+select {
+  appearance: auto;
+  cursor: pointer;
+  display: block;
+  margin-top: 8px;
+  width: 100%;
 }
 </style>

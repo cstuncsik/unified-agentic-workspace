@@ -1,10 +1,21 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
-import { ArrowDown, CornerDownRight, GitFork } from "@lucide/vue";
+import { useChatStore } from "../stores/chat";
+import { useLibraryStore } from "../stores/library";
+import {
+  ArrowDown,
+  CornerDownRight,
+  Folder,
+  MessageCircleDashed,
+  MessageSquare,
+  GitFork,
+} from "@lucide/vue";
 import type { Chat } from "../types/chat";
 import ChatTurn from "./ChatTurn.vue";
 
 const props = defineProps<{ conversation: Chat; match?: string }>();
+const chat = useChatStore();
+const library = useLibraryStore();
 const viewport = ref<HTMLElement>();
 const messages = ref<HTMLElement>();
 const following = ref(true);
@@ -65,9 +76,33 @@ watch(
     <section ref="viewport" tabindex="0" aria-label="Conversation" @scroll="trackPosition">
       <div ref="messages" class="messages">
         <div v-if="!conversation.turns.length" class="empty">
-          <CornerDownRight :size="25" />
-          <h2>New child chat</h2>
-          <p>Start a separate conversation. The parent’s messages stay in the parent chat.</p>
+          <template v-if="chat.summary?.temporary">
+            <MessageCircleDashed :size="25" />
+            <h2>Temporary chat</h2>
+            <p>Saved on this device. This chat won’t read or write personal or project memory.</p>
+          </template>
+          <template v-else-if="chat.summary?.parentId">
+            <CornerDownRight :size="25" />
+            <h2>New child chat</h2>
+            <p>Start a separate conversation. The parent’s messages stay in the parent chat.</p>
+          </template>
+          <template v-else-if="library.current?.project">
+            <Folder :size="25" />
+            <h2>{{ library.current.project.name }}</h2>
+            <p>Ask a question or add files for this chat.</p>
+            <button
+              class="re-button project"
+              data-variant="ghost"
+              @click="library.projectSheet = library.current.project.id"
+            >
+              Manage project
+            </button>
+          </template>
+          <template v-else>
+            <MessageSquare :size="25" />
+            <h2>New chat</h2>
+            <p>Files added here are available only in this chat and its forks.</p>
+          </template>
         </div>
         <template v-for="(turn, index) in conversation.turns" :key="turn.variants[0]">
           <ChatTurn :turn="turn" />
@@ -145,7 +180,15 @@ h2 {
     serif;
   margin-block: 10px 6px;
 }
-button {
+.project {
+  margin-top: 8px;
+  color: var(--accent);
+  font-size: 13px;
+}
+h2 {
+  overflow-wrap: anywhere;
+}
+button.icon {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);

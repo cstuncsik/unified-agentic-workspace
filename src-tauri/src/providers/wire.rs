@@ -1,16 +1,53 @@
 use super::{Message, Provider, Usage};
 use serde_json::{json, Value};
 
+// Never forward local part identifiers, source metadata, or a remote URL.
+// Images originate only in validated profile blobs.
+fn portable(provider: Provider, message: &Message) -> Result<Value, String> {
+    let Some(url) = &message.image else {
+        return Ok(json!(message));
+    };
+    let (mime, data) = url
+        .strip_prefix("data:")
+        .and_then(|s| s.split_once(";base64,"))
+        .filter(|(mime, _)| matches!(*mime, "image/jpeg" | "image/png"))
+        .ok_or("This image cannot be sent. Replace it with a PNG or JPEG.")?;
+    let (format, image) = match provider {
+        Provider::Anthropic => (
+            "text",
+            json!({"type":"image","source":{
+                "type":"base64","media_type":mime,"data":data
+            }}),
+        ),
+        Provider::OpenAi => ("input_text", json!({"type":"input_image","image_url":url})),
+        _ => ("text", json!({"type":"image_url","image_url":{"url":url}})),
+    };
+    Ok(json!({"role":message.role,"content":[
+        {"type":format,"text":message.content},image
+    ]}))
+}
+
 pub(super) fn payload(
     provider: Provider,
     model: &str,
     reasoning: Option<&str>,
     messages: &[Message],
-) -> (&'static str, Value) {
+) -> Result<(&'static str, Value), String> {
     let mut body = json!({"model": model, "stream": true});
+    let mut input = Vec::with_capacity(messages.len());
+    for message in messages {
+        if message.image.is_some() && !super::supports_images(provider, model) {
+            return Err("Choose a vision model or exclude the image.".into());
+        }
+        if message.role == "system" && provider == Provider::Anthropic {
+            body["system"] = json!(message.content);
+        } else {
+            input.push(portable(provider, message)?);
+        }
+    }
     let path = match provider {
         Provider::Anthropic => {
-            body["messages"] = json!(messages);
+            body["messages"] = Value::Array(input);
             body["max_tokens"] = json!(8192);
             if let Some(effort) = reasoning {
                 body["output_config"] = json!({"effort": effort});
@@ -31,7 +68,7 @@ pub(super) fn payload(
             "messages"
         }
         Provider::OpenAi => {
-            body["input"] = json!(messages);
+            body["input"] = Value::Array(input);
             body["store"] = json!(false);
             if let Some(effort) = reasoning {
                 body["reasoning"] = json!({"effort": effort});
@@ -39,7 +76,7 @@ pub(super) fn payload(
             "responses"
         }
         Provider::Ollama | Provider::LmStudio | Provider::Compatible => {
-            body["messages"] = json!(messages);
+            body["messages"] = Value::Array(input);
             // Keep generic servers on the common subset. Some reject
             // optional parameters and we cannot retry a billed request.
             if provider == Provider::Ollama {
@@ -48,7 +85,7 @@ pub(super) fn payload(
             "chat/completions"
         }
     };
-    (path, body)
+    Ok((path, body))
 }
 
 const TRUNCATED: &str = "The model reached its token limit. Try a shorter request.";

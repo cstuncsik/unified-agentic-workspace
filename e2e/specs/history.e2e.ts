@@ -3,13 +3,17 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  action,
   addAccount,
   capture,
   completed,
   control,
   input,
   model,
+  open,
   review,
+  row,
+  saved,
   submit,
   test,
 } from "../chat";
@@ -75,34 +79,8 @@ const server = createServer(async (req, res) => {
   } else res.end("data: [DONE]\n\n");
 });
 
-const row = (title: string) => $('[data-testid="recent-chat"][title="' + title + '"]');
 const stream = () => $('article[data-status="streaming"] .reply');
 const crumb = (title: string) => control("Conversation path").$('button[title="' + title + '"]');
-
-async function open(title: string) {
-  await row(title).click();
-  await expect(row(title)).toHaveAttribute("aria-current", "page");
-  await browser.waitUntil(
-    async () => (await model().isEnabled()) || (await control("Stop response").isExisting()),
-  );
-}
-
-async function action(title: string, name: string) {
-  await control("Actions for " + title).click();
-  await control("Chat actions")
-    .$("button=" + name)
-    .click();
-}
-
-async function saved(prompt: string) {
-  // A previous turn can still be the last element until the pending run
-  // commits. Re-query on each poll instead of retaining that element.
-  await browser.waitUntil(
-    async () => (await $("article:last-of-type .prompt").getText()) === prompt,
-  );
-  await completed().waitForExist();
-  await model().waitForEnabled();
-}
 
 async function send(prompt: string) {
   await submit(prompt);

@@ -15,6 +15,8 @@ const CHAT_MIGRATIONS: &[Migration] = &[
     (2, "accounts", include_str!("chat/0002_accounts.sql")),
     (3, "chat", include_str!("chat/0003_chat.sql")),
     (4, "history", include_str!("chat/0004_history.sql")),
+    (5, "library", include_str!("chat/0005_library.sql")),
+    (6, "files", include_str!("chat/0006_files.sql")),
 ];
 
 pub fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
@@ -183,6 +185,15 @@ mod tests {
 
     #[test]
     fn populated_v03_profile_preserves_selected_path_alternatives_and_provider() {
+        upgrade_populated_profile(false);
+    }
+
+    #[test]
+    fn populated_v04_profile_upgrades_with_nested_fork_drafts_usage_and_exclusions() {
+        upgrade_populated_profile(true);
+    }
+
+    fn upgrade_populated_profile(with_tree: bool) {
         use crate::engine::{Engine, Profile};
         use serde_json::{json, to_value};
 
@@ -235,25 +246,96 @@ mod tests {
             .unwrap();
         }
         tx.commit().unwrap();
+        if with_tree {
+            migrate(&mut db, &CHAT_MIGRATIONS[..4]).unwrap();
+            db.execute_batch(
+                r#"UPDATE conversations SET expanded=1,starred=1;
+                 INSERT INTO runs(id,conversation_id,parent,destination,context,status,usage,created_at)
+                 SELECT 'other',conversation_id,parent,destination,'["b/user","b/assistant"]',
+                        status,usage,created_at FROM runs WHERE id='next';
+                 INSERT INTO message_parts VALUES
+                     ('other/user','other','user',0,'Sibling'),
+                     ('other/assistant','other','assistant',0,'Other answer');
+                 INSERT INTO conversations(id,updated_at,parent_id,relation,fork_point,title)
+                 VALUES ('child','2026-12-22','thread','child',NULL,'Separate'),
+                        ('branch','2026-12-23','child','fork','b/assistant','Snapshot');
+                 INSERT INTO fork_turns
+                 SELECT 'branch',0,id,destination,'Selected variant','reply b',status,NULL,
+                        usage,0,0,1 FROM runs WHERE id='b';
+                 UPDATE conversations SET draft='Unsent',draft_selection='choice',review_draft=1
+                 WHERE id='branch';
+                 UPDATE local_profile SET selected_chat='branch',new_draft='Standalone';"#,
+            )
+            .unwrap();
+        }
         drop(db);
 
         let engine = Engine::open(profile).unwrap();
-        let summary = &to_value(engine.list_chats().unwrap()).unwrap()[0];
+        let list = to_value(engine.list_chats().unwrap()).unwrap();
+        let summary = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "thread")
+            .unwrap();
         assert_eq!(summary["preview"], "Selected variant");
-        assert_eq!(summary["selected"], true);
+        assert_eq!(summary["selected"], !with_tree);
         assert_eq!(summary["relation"], "root");
         let chat = to_value(engine.load_chat("thread").unwrap()).unwrap();
         let empty_draft = json!({"text":"", "selection":"", "review":false});
         assert_eq!(chat["draft"], empty_draft);
-        assert_eq!(to_value(engine.new_draft().unwrap()).unwrap(), empty_draft);
+        if with_tree {
+            assert_eq!(list[0]["id"], "branch");
+            assert_eq!(list[0]["selected"], true);
+            assert_eq!(list[0]["parentId"], "child");
+            assert_eq!(list[1]["parentId"], "thread");
+            assert_eq!(list[0]["forkPoint"], "b/assistant");
+            assert_eq!(list[0]["temporary"], false);
+            assert!(list[0]["projectId"].is_null());
+            assert_eq!(summary["expanded"], true);
+            assert_eq!(summary["starred"], true);
+            let fork = to_value(engine.load_chat("branch").unwrap()).unwrap();
+            assert_eq!(
+                fork["draft"],
+                json!({"text":"Unsent","selection":"choice","review":true})
+            );
+            assert_eq!(fork["turns"][0]["text"], "reply b");
+            assert_eq!(fork["turns"][0]["replyExcluded"], true);
+            assert_eq!(fork["turns"][0]["sources"], json!([]));
+            assert_eq!(engine.new_draft().unwrap().text, "Standalone");
+            let library = to_value(engine.library(Some("branch"), None).unwrap()).unwrap();
+            assert_eq!(library["personalEnabled"], false);
+            for field in ["projects", "prompts", "memories", "files"] {
+                assert_eq!(library[field], json!([]));
+            }
+        } else {
+            assert_eq!(to_value(engine.new_draft().unwrap()).unwrap(), empty_draft);
+        }
         let first = &chat["turns"][0];
         assert_eq!(first["variants"], json!(["a", "b"]));
         assert_eq!(first["accountName"], "Studio");
         assert_eq!(first["model"], "first");
         assert_eq!(first["replyExcluded"], true);
         assert_eq!(chat["turns"][1]["text"], "reply next");
-        assert_eq!(chat["usage"]["input"], 24);
-        assert_eq!(chat["usage"]["cost"], 0.03);
+        if with_tree {
+            assert_eq!(chat["usage"]["input"], 32);
+            assert_eq!(chat["usage"]["cost"], 0.04);
+            // The alternative predates the exclusion on the selected path.
+            // Its immutable manifest must not re-authorize the omitted reply.
+            let sibling = to_value(engine.select_variant("thread", "other").unwrap()).unwrap();
+            assert_eq!(sibling["turns"][0]["replyExcluded"], true);
+            let input = serde_json::from_value(json!({
+                "chatId":"thread","head":"other","prompt":"Continue",
+                "accountId":"a","revision":7,"model":"first"
+            }))
+            .unwrap();
+            let plan = to_value(engine.inspect_chat(&input).unwrap()).unwrap();
+            assert!(!plan.to_string().contains("reply b"));
+            assert_eq!(plan["history"][0]["content"], "Selected variant");
+        } else {
+            assert_eq!(chat["usage"]["input"], 24);
+            assert_eq!(chat["usage"]["cost"], 0.03);
+        }
         let alternative = to_value(engine.select_variant("thread", "a").unwrap()).unwrap();
         assert_eq!(alternative["turns"][0]["prompt"], "First attempt");
         let account = &engine.list_accounts().unwrap()[0];

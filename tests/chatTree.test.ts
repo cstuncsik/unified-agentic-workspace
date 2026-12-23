@@ -34,6 +34,8 @@ function chat(
   return {
     id,
     parentId,
+    projectId: null,
+    temporary: false,
     preview: id,
     relation: parentId ? "child" : "root",
     forkPoint: null,

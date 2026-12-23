@@ -26,6 +26,7 @@ export const selectVariant = (id: string, runId: string) =>
   invoke<Chat>("select_variant", { id, runId });
 export const reasoningOptions = (provider: Provider, model: string) =>
   invoke<string[]>("reasoning_options", { provider, model });
+export const inspectChat = (input: Send) => invoke<Review>("inspect_chat", { input });
 export const prepareChat = (input: Send) => invoke<Review | null>("prepare_chat", { input });
 export const stopChat = (runId: string) => invoke<void>("stop_chat", { runId });
 

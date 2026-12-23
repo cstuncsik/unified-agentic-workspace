@@ -1,6 +1,8 @@
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import * as api from "../api/chat";
+import { createChat, moveChat } from "../api/library";
+import { useLibraryStore } from "./library";
 import type { ChatChange, RecentChat, Review, Send, Turn, Update } from "../types/chat";
 import { chatPath } from "../utils/chatPath";
 import { chatSession, type ChatSession } from "./chatSession";
@@ -16,6 +18,7 @@ function running(status?: Turn["status"] | null) {
 
 export const useChatStore = defineStore("chat", () => {
   const providers = useProvidersStore();
+  const library = useLibraryStore();
   const recents = shallowRef<RecentChat[]>([]);
   const byId = computed(() => new Map(recents.value.map((chat) => [chat.id, chat])));
   const session = shallowRef(chatSession());
@@ -51,7 +54,7 @@ export const useChatStore = defineStore("chat", () => {
   // Serialize quick local transitions, never the lifetime of a provider request.
   const transitioning = ref(false);
   const busy = computed(() => transitioning.value || Boolean(pending.value || active.value));
-  const canRun = computed(() => !busy.value && !recoveryError.value);
+  const canRun = computed(() => !busy.value && !recoveryError.value && !library.reading);
 
   const models = computed(() =>
     providers.accounts.flatMap((account) =>
@@ -216,8 +219,17 @@ export const useChatStore = defineStore("chat", () => {
       await Promise.all([refresh(), providers.load()]);
       await restore(recents.value.find((chat) => chat.selected)?.id);
       initialized = true;
+      await library.select(current.value?.id ?? null);
     });
   }
+
+  watch(
+    () => current.value?.id,
+    (id) => {
+      if (initialized) void library.select(id ?? null);
+    },
+    { flush: "sync" },
+  );
 
   async function navigate(id?: string, runId?: string) {
     await restore(id, runId);
@@ -227,6 +239,23 @@ export const useChatStore = defineStore("chat", () => {
 
   function open(id?: string, runId?: string) {
     return transition(() => navigate(id, runId));
+  }
+
+  async function create(projectId: string | null, temporary = false, adoptDraft = false) {
+    let created: string | undefined;
+    await transition(async () => {
+      const id = await createChat(projectId, temporary, adoptDraft);
+      await navigate(id);
+      created = id;
+    });
+    return created;
+  }
+
+  function move(id: string, projectId: string | null) {
+    return transition(async () => {
+      await moveChat(id, projectId);
+      await Promise.all([refresh(), library.select(current.value?.id ?? null)]);
+    });
   }
 
   function branch(id: string, point: string | null = null) {
@@ -322,6 +351,7 @@ export const useChatStore = defineStore("chat", () => {
         }
       }
       session.value = owner;
+      if (input.chatId && excluded.length) void library.refresh();
       if (running(update.turns.slice(-1)[0]?.status))
         void refresh().catch((e) => (state.error = message(e)));
       started();
@@ -344,23 +374,27 @@ export const useChatStore = defineStore("chat", () => {
     return ready;
   }
 
+  function request(retry?: Turn): Send | undefined {
+    if (!selected.value) return;
+    const { account, model } = selected.value;
+    return {
+      chatId: current.value?.id ?? null,
+      head: last.value?.runId ?? null,
+      replace: retry?.runId ?? editing.value?.runId ?? null,
+      prompt: retry?.prompt ?? draft.value,
+      accountId: account.id,
+      revision: account.revision,
+      model,
+      reasoning: reasoning.value,
+      reviewDraft: !retry && reviewDraft.value,
+    };
+  }
+
   function submit(retry?: Turn) {
     if (!canRun.value || retry?.inherited) return;
     return transition(async () => {
-      const prompt = retry?.prompt ?? draft.value;
-      if (!selected.value || !prompt.trim()) return;
-      const { account, model } = selected.value;
-      const input: Send = {
-        chatId: current.value?.id ?? null,
-        head: last.value?.runId ?? null,
-        replace: retry?.runId ?? editing.value?.runId ?? null,
-        prompt,
-        accountId: account.id,
-        revision: account.revision,
-        model,
-        reasoning: reasoning.value,
-        reviewDraft: !retry && reviewDraft.value,
-      };
+      const input = request(retry);
+      if (!input?.prompt.trim()) return;
       const review = await api.prepareChat(input);
       if (review) pending.value = { input, review, retry: Boolean(retry) };
       else await send(input, Boolean(retry));
@@ -376,6 +410,7 @@ export const useChatStore = defineStore("chat", () => {
         ? send(
             {
               ...input,
+              fresh: true,
               freshFrom: input.chatId,
               preserveDraft: Boolean(input.replace),
               chatId: null,
@@ -425,6 +460,10 @@ export const useChatStore = defineStore("chat", () => {
     efforts,
     reasoning,
     initialize,
+    refresh,
+    create,
+    move,
+    request,
     open,
     branch,
     update,
