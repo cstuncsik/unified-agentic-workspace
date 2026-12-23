@@ -1,0 +1,19 @@
+docs/v1/VERIFICATION_0_7.md
+  s_a687e880d1aba3::t_f4a58eb7df6d6c 1-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8ff94563f48f9a0a39e7cc68b4a7d23bb187cbff",
+  "prompts": {},
+  "sessions": {
+    "s_a687e880d1aba3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c4d3a899-adbc-46d9-ae4b-7592ce440748",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
