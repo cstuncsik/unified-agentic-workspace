@@ -1,0 +1,22 @@
+docs/v1/VERIFICATION_0_7.md
+  h_185149a9116e02 18-19
+e2e/chat.ts
+  h_185149a9116e02 14-24
+e2e/specs/chat.e2e.ts
+  h_185149a9116e02 14,226,228
+e2e/specs/projects.e2e.ts
+  h_185149a9116e02 14,403
+e2e/specs/tools.e2e.ts
+  h_185149a9116e02 10,100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1da0ebf81831ca54e64651cee79efd96b47bbb36",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
