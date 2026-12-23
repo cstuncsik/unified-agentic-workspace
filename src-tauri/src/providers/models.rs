@@ -64,3 +64,37 @@ pub fn reasoning_options(provider: Provider, model: &str) -> Vec<&'static str> {
         .map(|(_, _, options)| options.to_vec())
         .unwrap_or_default()
 }
+
+// Discovery does not promise input modalities. Default unknown IDs to text
+// only, including arbitrary compatible servers. Do not probe by sending data.
+pub fn supports_images(provider: Provider, model: &str) -> bool {
+    match provider {
+        Provider::Anthropic => {
+            metadata(provider, model).is_some() || model.starts_with("claude-3-")
+        }
+        Provider::OpenAi => metadata(provider, model).is_some(),
+        _ => {
+            let id = model
+                .rsplit('/')
+                .next()
+                .unwrap_or(model)
+                .split(':')
+                .next()
+                .unwrap_or_default();
+            matches!(
+                id,
+                "llava"
+                    | "llava-llama3"
+                    | "llava-phi3"
+                    | "bakllava"
+                    | "llama3.2-vision"
+                    | "qwen2-vl"
+                    | "qwen2.5vl"
+                    | "qwen3-vl"
+                    | "minicpm-v"
+                    | "moondream"
+                    | "pixtral"
+            )
+        }
+    }
+}

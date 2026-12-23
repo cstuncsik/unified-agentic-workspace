@@ -1,4 +1,4 @@
-import { browser, $ } from "@wdio/globals";
+import { browser, $, expect } from "@wdio/globals";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -9,6 +9,32 @@ export const model = () => control("Chat model");
 export const input = () => control("Message");
 export const review = () => test("destination-review");
 export const completed = () => $('article:last-child[data-status="completed"]');
+export const row = (title: string) => $('[data-testid="recent-chat"][title="' + title + '"]');
+
+export async function open(title: string) {
+  await row(title).click();
+  await expect(row(title)).toHaveAttribute("aria-current", "page");
+  await browser.waitUntil(
+    async () => (await model().isEnabled()) || (await control("Stop response").isExisting()),
+  );
+}
+
+export async function action(title: string, name: string) {
+  await control("Actions for " + title).click();
+  await control("Chat actions")
+    .$("button=" + name)
+    .click();
+}
+
+export async function saved(prompt: string) {
+  // A previous turn can still be the last element until the pending run
+  // commits. Re-query on each poll instead of retaining that element.
+  await browser.waitUntil(
+    async () => (await $("article:last-of-type .prompt").getText()) === prompt,
+  );
+  await completed().waitForExist();
+  await model().waitForEnabled();
+}
 
 export async function capture(name: string) {
   const dir = process.env.UAW_SCREENSHOTS;

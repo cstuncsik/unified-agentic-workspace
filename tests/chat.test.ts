@@ -3,6 +3,7 @@ import type { Channel } from "@tauri-apps/api/core";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emptyLibrary } from "./library";
 import App from "../src/App.vue";
 import { useChatStore } from "../src/stores/chat";
 import { useProvidersStore, type Account } from "../src/stores/providers";
@@ -37,6 +38,7 @@ const usage: Usage = {
   priceDate: "2026-10-01",
 };
 const first: Turn = {
+  sources: [],
   inherited: false,
   promptOnly: false,
   promptExcluded: false,
@@ -59,6 +61,7 @@ const first: Turn = {
 const emptyDraft = { text: "", selection: "", review: false };
 const conversation: Chat = { id: "chat", turns: [first], usage, draft: emptyDraft };
 const review: Review = {
+  projectName: null,
   accountId: second.id,
   accountName: second.name,
   revision: second.revision,
@@ -67,9 +70,36 @@ const review: Review = {
   model: "gpt",
   reasoning: "low",
   prompt: "Two",
+  bytes: 43,
+  limit: 131072,
+  imageBytes: 0,
+  imageLimit: 8388608,
+  excluded: [],
   history: [
-    { id: "1/user", role: "user", content: "One" },
-    { id: "1/assistant", role: "assistant", content: "**Hello** <img src='network'>" },
+    {
+      id: "1/user",
+      version: 1,
+      kind: "history",
+      label: "You",
+      bytes: 3,
+      image: null,
+      imageBytes: 0,
+      issue: null,
+      role: "user",
+      content: "One",
+    },
+    {
+      id: "1/assistant",
+      version: 1,
+      kind: "history",
+      label: "Assistant",
+      bytes: 37,
+      image: null,
+      imageBytes: 0,
+      issue: null,
+      role: "assistant",
+      content: "**Hello** <img src='network'>",
+    },
   ],
 };
 
@@ -79,6 +109,7 @@ beforeEach(() => {
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -107,6 +138,7 @@ async function launch(
         (ipc.mock.calls.some(([command]) => command === "send_chat") ? conversation.id : undefined);
       return id ? [{ id, preview: "One", selected: true }] : [];
     }
+    if (cmd === "library") return emptyLibrary;
     if (cmd === "new_draft") return emptyDraft;
     if (cmd === "save_draft" || cmd === "select_chat") return;
     if (cmd === "load_chat") return chat;
@@ -136,7 +168,12 @@ it("restores the last chat without sending or falling back to a different accoun
   expect((app.get("select").element as HTMLSelectElement).value).toBe("");
   await app.get('[aria-label="Open chat details"]').trigger("click");
   expect(app.get("aside.context").text()).toContain("Conversation usage");
-  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(["list_chats", "list_accounts", "load_chat"]);
+  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual([
+    "list_chats",
+    "list_accounts",
+    "load_chat",
+    "library",
+  ]);
 });
 
 it("streams, stops and retains a follow-up draft even after the final event", async () => {
@@ -349,6 +386,7 @@ it("keeps a failed save and failed reload visible without trapping navigation or
   ipc.mockClear();
   ipc.mockImplementation((cmd, args) => {
     if (cmd === "save_draft" || cmd === "select_chat") return;
+    if (cmd === "library") return emptyLibrary;
     if (cmd === "new_draft") return emptyDraft;
     if (cmd === "prepare_chat") return null;
     if (cmd === "send_chat") {
@@ -448,6 +486,7 @@ it("keeps simultaneous channels, follow-up drafts and stop isolated across navig
   });
   ipc.mockImplementation((cmd, args) => {
     const { id, input } = args as unknown as { id: string; input: { chatId: string } };
+    if (cmd === "library") return emptyLibrary;
     if (cmd === "list_chats")
       return chats.map((item) => ({
         id: item.id,
@@ -501,6 +540,7 @@ it("persists a scratch draft with its chosen destination and rejects a stale rev
   const scratch = { text: "Keep this local", selection: choice, review: false };
   ipc.mockImplementation((cmd) => {
     if (cmd === "reasoning_options") return [];
+    if (cmd === "library") return emptyLibrary;
     if (cmd === "new_draft") return scratch;
     if (cmd === "list_chats") return [];
     if (cmd === "load_chat") return conversation;

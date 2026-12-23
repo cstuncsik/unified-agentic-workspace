@@ -21,6 +21,7 @@ interface Destination {
 }
 
 export interface Turn extends Destination {
+  sources: { label: string; kind: string; version: number }[];
   inherited: boolean;
   promptOnly: boolean;
   promptExcluded: boolean;
@@ -48,6 +49,8 @@ export interface Chat {
 }
 
 export interface RecentChat {
+  projectId: string | null;
+  temporary: boolean;
   id: string;
   preview: string;
   parentId: string | null;
@@ -73,6 +76,7 @@ export type ChatChange =
 
 export interface Send {
   preserveDraft?: boolean;
+  fresh?: boolean;
   freshFrom?: string | null;
   reviewDraft: boolean;
   chatId: string | null;
@@ -85,8 +89,27 @@ export interface Send {
   reasoning: string | null;
 }
 
+export interface ContextPart {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  version: number;
+  kind: "history" | "instructions" | "memory" | "file" | "passage";
+  label: string;
+  bytes: number;
+  image: string | null;
+  imageBytes: number;
+  issue: string | null;
+}
+
 export interface Review extends Destination {
-  history: { id: string; role: "user" | "assistant"; content: string }[];
+  projectName: string | null;
+  history: ContextPart[];
+  bytes: number;
+  limit: number;
+  imageBytes: number;
+  imageLimit: number;
+  excluded: string[];
   prompt: string;
 }
 

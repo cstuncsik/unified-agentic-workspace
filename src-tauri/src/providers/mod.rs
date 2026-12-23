@@ -10,7 +10,7 @@ mod models;
 mod sse;
 mod text;
 mod wire;
-pub use models::{pricing, reasoning_options};
+pub use models::{pricing, reasoning_options, supports_images};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -20,6 +20,8 @@ pub(crate) use tests::fixture;
 pub struct Message {
     pub role: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq)]
@@ -102,7 +104,7 @@ pub async fn stream(
     mut on_delta: impl FnMut(Delta) -> Result<(), String> + Send,
 ) -> Result<(), String> {
     let provider = account.provider;
-    let (path, payload) = wire::payload(provider, model, reasoning, messages);
+    let (path, payload) = wire::payload(provider, model, reasoning, messages)?;
     let response = request(account, key, Method::POST, path)?
         .header("accept", "text/event-stream")
         .json(&payload)

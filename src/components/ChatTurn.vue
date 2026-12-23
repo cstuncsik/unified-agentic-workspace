@@ -2,6 +2,8 @@
 import { computed, ref } from "vue";
 import {
   Check,
+  Brain,
+  FileText,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -10,6 +12,8 @@ import {
   GitFork,
   CornerLeftUp,
 } from "@lucide/vue";
+import MemoryDialog from "./MemoryDialog.vue";
+import { useLibraryStore } from "../stores/library";
 import { useChatStore } from "../stores/chat";
 import { providerLabel } from "../stores/providers";
 import type { Turn } from "../types/chat";
@@ -18,6 +22,18 @@ import ChatUsage from "./ChatUsage.vue";
 
 const props = defineProps<{ turn: Turn }>();
 const chat = useChatStore();
+const library = useLibraryStore();
+const remembering = ref(false);
+const savedMemory = ref<string>();
+const remembered = computed(
+  () => savedMemory.value && library.current?.memories.some((m) => m.id === savedMemory.value),
+);
+const memoryEnabled = computed(
+  () => library.current?.personalEnabled || library.current?.project?.memoryEnabled,
+);
+const files = computed(() =>
+  props.turn.sources.filter((source) => source.kind === "file" || source.kind === "passage"),
+);
 const text = computed(() => props.turn.text);
 const html = computed(() => renderMarkdown(text.value, true));
 const index = computed(() => props.turn.variants.indexOf(props.turn.runId));
@@ -64,6 +80,17 @@ async function copyCode(event: MouseEvent) {
   <article :data-status="status" :data-run="turn.runId" tabindex="-1">
     <section aria-label="You" class="user">
       <div class="prompt">{{ turn.prompt }}</div>
+      <div
+        v-if="files.length"
+        data-testid="turn-sources"
+        class="sources"
+        aria-label="Files sent in this message"
+      >
+        <span v-for="(file, i) in files" :key="i"
+          ><FileText :size="13" /> {{ file.label
+          }}<template v-if="file.version > 1"> · v{{ file.version }}</template></span
+        >
+      </div>
       <div class="actions">
         <small v-if="turn.promptExcluded">Excluded from context</small>
         <button
@@ -184,6 +211,16 @@ async function copyCode(event: MouseEvent) {
             <GitFork :size="15" />
           </button>
           <button
+            v-if="memoryEnabled && !turn.inherited && turn.status === 'completed' && turn.text"
+            class="re-button icon"
+            data-variant="ghost"
+            aria-label="Remember response"
+            title="Review text to save as a memory"
+            @click="remembering = true"
+          >
+            <Brain :size="15" />
+          </button>
+          <button
             v-if="chat.summary?.parentId && !turn.inherited && turn.text"
             class="re-button icon"
             data-variant="ghost"
@@ -197,6 +234,14 @@ async function copyCode(event: MouseEvent) {
         <small v-if="turn.replyExcluded">Excluded from context</small>
         <ChatUsage v-if="!turn.inherited" :usage="turn.usage" />
       </footer>
+      <MemoryDialog
+        v-if="remembering"
+        :turn="turn"
+        :project-id="library.current?.project?.memoryEnabled ? library.current.project.id : null"
+        @saved="savedMemory = $event"
+        @close="remembering = false"
+      />
+      <small v-if="remembered" role="status">Memory saved. Manage it in Chat details.</small>
       <p v-if="copyError" role="alert">
         Clipboard unavailable. Select the text to copy it manually.
       </p>
@@ -229,6 +274,20 @@ article + article {
   flex-direction: column;
   align-items: flex-end;
   margin-bottom: 14px;
+}
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px 8px;
+  margin-top: 7px;
+  color: var(--re-color-text-muted);
+  font-size: 12px;
+}
+.sources span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .prompt {
   white-space: pre-wrap;

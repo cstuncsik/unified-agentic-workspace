@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { PanelLeft, PanelRight, SquarePen } from "@lucide/vue";
+import { Folder, PanelLeft, PanelRight, SquarePen, MessageCircleDashed } from "@lucide/vue";
 import { useChatStore } from "./stores/chat";
+import { useLibraryStore } from "./stores/library";
+import ProjectDialog from "./components/ProjectDialog.vue";
 import { storeToRefs } from "pinia";
 import DestinationReview from "./components/DestinationReview.vue";
 import ChatSidebar from "./components/ChatSidebar.vue";
@@ -16,6 +18,7 @@ import { hint, shortcutFor } from "./shortcuts";
 
 const ChatTranscript = defineAsyncComponent(() => import("./components/ChatTranscript.vue"));
 const chat = useChatStore();
+const library = useLibraryStore();
 const { draft } = storeToRefs(chat);
 const providerSettings = ref(false);
 const settingsOpen = ref(false);
@@ -25,7 +28,7 @@ const compact = computed(() => screenWidth.value < 760);
 const fitsBothPanes = computed(() => screenWidth.value >= 1060);
 const sidebarOpen = ref(!compact.value);
 const sidebarWidth = ref(268);
-const detailsWidth = ref(280);
+const detailsWidth = ref(332);
 const sidebarDrawer = computed(() => compact.value && sidebarOpen.value);
 const detailsDrawer = computed(
   () => detailsOpen.value && (sidebarOpen.value ? !fitsBothPanes.value : compact.value),
@@ -103,6 +106,15 @@ async function navigate(id?: string, runId?: string) {
   await afterNavigation(runId);
 }
 
+function drop(event: DragEvent) {
+  if (event.target instanceof Element && event.target.closest("dialog")) return;
+  if (event.dataTransfer?.files.length) composer.value?.transfer(event);
+}
+
+async function temporary() {
+  if (await chat.create(null, true)) await afterNavigation();
+}
+
 async function search() {
   if (detailsDrawer.value) detailsOpen.value = false;
   if (!sidebarOpen.value) await toggleSidebar();
@@ -119,6 +131,7 @@ const actions = {
 function handleKey(event: KeyboardEvent) {
   if (
     chat.pending ||
+    library.projectSheet !== undefined ||
     (event.target instanceof Element && event.target.closest("dialog[open]")) ||
     event.defaultPrevented ||
     event.isComposing ||
@@ -150,7 +163,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" @dragover.prevent @drop.prevent>
     <aside
       v-if="sidebarOpen"
       id="sidebar"
@@ -166,6 +179,7 @@ onUnmounted(() => {
         @collapse="toggleSidebar"
         @settings="openSettings"
         @new-chat="navigate()"
+        @temporary="temporary"
         @open="navigate"
         @created="afterNavigation()"
       />
@@ -201,6 +215,23 @@ onUnmounted(() => {
             <SquarePen :size="18" />
           </button>
         </template>
+        <button
+          v-if="library.current?.project"
+          class="re-button project"
+          data-variant="ghost"
+          aria-label="Project settings"
+          :title="library.current.project.name"
+          @click="library.projectSheet = library.current.project.id"
+        >
+          <Folder :size="16" /><span>{{ library.current.project.name }}</span>
+        </button>
+        <span
+          v-if="chat.summary?.temporary"
+          class="temporary"
+          title="History is saved locally. Memory is off."
+        >
+          <MessageCircleDashed :size="16" /> Temporary
+        </span>
         <ChatPath v-if="chat.current" :path="chat.path" @open="navigate" />
         <button
           v-if="!detailsOpen"
@@ -214,7 +245,7 @@ onUnmounted(() => {
           <PanelRight :size="19" />
         </button>
       </header>
-      <div class="conversation" :class="{ started: chat.current }">
+      <div class="conversation" :class="{ started: chat.current }" @drop.prevent="drop">
         <ChatTranscript v-if="chat.current" :conversation="chat.current" :match="match" />
         <ChatComposer ref="composer" v-model="draft" @providers="openSettings(true)" />
       </div>
@@ -237,7 +268,7 @@ onUnmounted(() => {
         v-model="detailsWidth"
         side="right"
         :min="240"
-        :max="340"
+        :max="400"
         label="Chat details width"
       />
       <ChatDetails
@@ -247,6 +278,13 @@ onUnmounted(() => {
         @close="toggleDetails"
       />
     </aside>
+    <ProjectDialog
+      v-if="library.projectSheet !== undefined"
+      :id="library.projectSheet"
+      @close="library.projectSheet = undefined"
+      @open="navigate"
+      @created="afterNavigation()"
+    />
     <DestinationReview
       v-if="chat.pending"
       :review="chat.pending.review"
@@ -292,6 +330,7 @@ aside {
 main {
   flex: 1;
   min-width: 0;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
 }
@@ -303,6 +342,39 @@ header {
   padding: 0 16px;
   gap: 2px;
 }
+.project,
+.temporary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.project {
+  max-width: 30%;
+  min-width: 0;
+  padding-inline: 7px;
+}
+.project span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.temporary {
+  margin-inline: 5px;
+  flex: none;
+}
+@container (width < 510px) {
+  .project {
+    max-width: 25%;
+  }
+  .project:has(+ .temporary) {
+    max-width: 23%;
+  }
+  .temporary {
+    font-size: 12px;
+    gap: 4px;
+  }
+}
 header [aria-label="Open chat details"] {
   margin-left: auto;
 }
@@ -310,7 +382,7 @@ header [aria-label="Open chat details"] {
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding-inline: clamp(18px, 4vw, 48px);
+  padding-inline: clamp(16px, 4cqi, 48px);
   overflow: hidden auto;
   container-type: inline-size;
 }

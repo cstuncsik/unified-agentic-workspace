@@ -18,9 +18,9 @@ function jump(id: string) {
   <nav v-if="current" aria-label="Conversation path">
     <div class="crumbs">
       <button
-        v-if="ancestors.length > 1"
+        v-if="ancestors.length"
         class="re-button icon more"
-        :class="{ deep: ancestors.length > 3 }"
+        :class="{ deep: ancestors.length > 3, single: ancestors.length === 1 }"
         data-variant="ghost"
         title="Show all ancestors"
         aria-label="Show all ancestors"
@@ -115,7 +115,7 @@ strong {
   display: none;
 }
 @container (width < 580px) {
-  .more:not(.deep) {
+  .more:not(.deep, .single) {
     display: inline-flex;
   }
   .ancestor:not(.closest),
@@ -124,6 +124,20 @@ strong {
   }
   .closest {
     max-width: 38%;
+  }
+}
+@container (width < 260px) {
+  .more:not(.deep) {
+    display: inline-flex;
+  }
+  .ancestor,
+  .ancestor + svg {
+    display: none;
+  }
+}
+@container (width < 145px) {
+  .crumbs > svg {
+    display: none;
   }
 }
 dialog {

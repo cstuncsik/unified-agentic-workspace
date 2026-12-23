@@ -130,6 +130,7 @@ pub struct Engine {
     pub(crate) db: Mutex<Connection>,
     pub(crate) accounts_lock: Mutex<()>,
     pub(crate) active: crate::chat::ActiveRuns,
+    pub(crate) file_permits: tokio::sync::Semaphore,
     _writer: DesktopWriter,
 }
 
@@ -155,6 +156,7 @@ impl Engine {
             db: Mutex::new(db),
             accounts_lock: Mutex::new(()),
             active: Default::default(),
+            file_permits: tokio::sync::Semaphore::new(2),
             _writer: writer,
         })
     }

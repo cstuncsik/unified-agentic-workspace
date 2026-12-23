@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod chat;
 pub mod config;
+pub mod library;
 
 #[cfg(test)]
 pub mod agent_sessions;

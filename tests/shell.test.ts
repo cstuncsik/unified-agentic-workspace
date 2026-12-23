@@ -3,6 +3,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emptyLibrary } from "./library";
 import App from "../src/App.vue";
 import { applyTheme, getStoredTheme } from "../src/theme";
 
@@ -15,6 +16,7 @@ beforeEach(() => {
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -29,7 +31,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", jsdom.window.localStorage);
   localStorage.clear();
   applyTheme("dark");
-  mockIPC((cmd) => (cmd === "new_draft" ? emptyDraft : []));
+  mockIPC((cmd) => (cmd === "new_draft" ? emptyDraft : cmd === "library" ? emptyLibrary : []));
 });
 
 afterEach(() => {
@@ -49,7 +51,9 @@ async function key(key: string, modifiers: KeyboardEventInit = { ctrlKey: true }
 }
 
 it("only reads local metadata on startup and ignores send until setup", async () => {
-  const ipc = vi.fn((cmd: string) => (cmd === "new_draft" ? emptyDraft : []));
+  const ipc = vi.fn((cmd: string) =>
+    cmd === "new_draft" ? emptyDraft : cmd === "library" ? emptyLibrary : [],
+  );
   mockIPC(ipc);
   const app = await launch();
   const composer = app.get("textarea");
@@ -72,6 +76,7 @@ it("only reads local metadata on startup and ignores send until setup", async ()
     "list_chats",
     "list_accounts",
     "new_draft",
+    "library",
     "save_draft",
   ]);
   expect(Object.keys(localStorage)).toEqual(["uaw.v1.theme"]);
@@ -141,6 +146,7 @@ const config = {
 
 it("loads Settings on demand, blocks overlapping shortcuts and saves structured edits", async () => {
   const ipc = vi.fn(async (cmd: string) => {
+    if (cmd === "library") return emptyLibrary;
     if (cmd === "new_draft") return emptyDraft;
     if (cmd.startsWith("list_")) return [];
     return cmd === "get_config_for_edit" ? config : { fontSize: 18, theme: {} };
@@ -165,6 +171,7 @@ it("loads Settings on demand, blocks overlapping shortcuts and saves structured 
 
 it("retains edits on failed save and guards against closing a dirty dialog", async () => {
   mockIPC(async (cmd) => {
+    if (cmd === "library") return emptyLibrary;
     if (cmd === "new_draft") return emptyDraft;
     if (cmd.startsWith("list_")) return [];
     if (cmd === "save_config") throw "Could not write config";
@@ -185,6 +192,7 @@ it("retains edits on failed save and guards against closing a dirty dialog", asy
 
 it("keeps appearance usable without offering a destructive save when config loading fails", async () => {
   mockIPC(async (cmd) => {
+    if (cmd === "library") return emptyLibrary;
     if (cmd === "new_draft") return emptyDraft;
     if (cmd.startsWith("list_")) return [];
     throw new Error("unavailable");

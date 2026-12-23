@@ -90,3 +90,75 @@ kbd {
   color: var(--re-color-text-muted);
   white-space: nowrap;
 }
+
+/* Reusable editors share dialog sizing, form rhythm and error treatment. */
+.library-dialog {
+  margin: auto;
+  width: min(560px, 92vw);
+  max-block-size: 90vh;
+  background: var(--re-color-bg);
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+}
+.library-dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 610;
+  letter-spacing: -0.025em;
+}
+.library-dialog h2 svg {
+  color: var(--accent);
+}
+.library-dialog label,
+.library-dialog h3 {
+  display: block;
+  font-size: 14px;
+  font-weight: 580;
+}
+.library-dialog label + label {
+  margin-top: 16px;
+}
+.library-dialog .re-input,
+.library-dialog .re-textarea {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  font-size: 14px;
+  font-weight: 420;
+  padding: 9px 11px;
+}
+.library-dialog select.re-input {
+  appearance: auto;
+  cursor: pointer;
+  padding-inline-end: 6px;
+}
+.library-dialog textarea {
+  resize: vertical;
+  max-height: 35vh;
+}
+.library-dialog p {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--re-color-text-muted);
+}
+.library-dialog label + p {
+  margin-top: 7px;
+}
+.library-dialog .delete:enabled,
+.library-dialog [role="alert"] {
+  color: var(--re-color-danger-text);
+}
+.library-dialog [role="alert"] {
+  margin-bottom: 10px;
+}
+.library-dialog .re-dialog__footer {
+  flex-wrap: wrap;
+}
+@media (max-width: 520px) {
+  .library-dialog .re-dialog__footer .re-button:not(.icon) {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+}

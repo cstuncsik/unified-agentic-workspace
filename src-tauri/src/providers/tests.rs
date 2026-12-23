@@ -69,6 +69,7 @@ fn history() -> Vec<Message> {
     .map(|(role, content)| Message {
         role: role.into(),
         content: content.into(),
+        image: None,
     })
     .collect()
 }
@@ -337,4 +338,60 @@ async fn truncated_generation_keeps_reported_usage_and_partial_reply() {
             }),
         ]
     );
+}
+
+#[test]
+fn images_are_inline_in_each_wire_format_and_instructions_keep_their_role() {
+    let image = "data:image/png;base64,QUJD";
+    let messages = [
+        Message {
+            role: "system".into(),
+            content: "Instructions".into(),
+            image: None,
+        },
+        Message {
+            role: "user".into(),
+            content: "Reference".into(),
+            image: Some(image.into()),
+        },
+    ];
+    for (provider, model) in [
+        (Provider::Anthropic, "claude-sonnet-4-6"),
+        (Provider::OpenAi, "gpt-4o"),
+        (Provider::Ollama, "llava:latest"),
+        (Provider::LmStudio, "llava"),
+        (Provider::Compatible, "org/qwen3-vl"),
+    ] {
+        let (_, body) = wire::payload(provider, model, None, &messages).unwrap();
+        let field = if provider == Provider::OpenAi {
+            "input"
+        } else {
+            "messages"
+        };
+        let sequence = body[field].as_array().unwrap();
+        let blocks = &sequence.last().unwrap()["content"];
+        assert_eq!(blocks[0]["text"], "Reference");
+        if provider == Provider::Anthropic {
+            assert_eq!(body["system"], "Instructions");
+            assert_eq!(sequence.len(), 1);
+            assert_eq!(
+                blocks[1]["source"],
+                json!({"type":"base64","media_type":"image/png","data":"QUJD"})
+            );
+        } else {
+            assert_eq!(
+                sequence[0],
+                json!({"role":"system","content":"Instructions"})
+            );
+            if provider == Provider::OpenAi {
+                assert_eq!(blocks[1], json!({"type":"input_image","image_url":image}));
+            } else {
+                assert_eq!(
+                    blocks[1],
+                    json!({"type":"image_url","image_url":{"url":image}})
+                );
+            }
+        }
+        assert!(wire::payload(provider, "unknown", None, &messages).is_err());
+    }
 }

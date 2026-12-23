@@ -2,7 +2,10 @@
 import { computed, ref } from "vue";
 import ChatUsage from "./ChatUsage.vue";
 import type { Usage } from "../types/chat";
-import { X } from "@lucide/vue";
+import MemoryView from "./MemoryView.vue";
+import ContextInspector from "./ContextInspector.vue";
+import { useChatStore } from "../stores/chat";
+import { Brain, Layers, X } from "@lucide/vue";
 import { hint, shortcuts } from "../shortcuts";
 
 const props = defineProps<{ draft: string; usage?: Usage }>();
@@ -10,6 +13,8 @@ defineEmits<{ close: [] }>();
 const words = computed(() => props.draft.match(/\S+/gu)?.length ?? 0);
 const characters = computed(() => Array.from(props.draft).length);
 const close = ref<HTMLButtonElement>();
+const chat = useChatStore();
+const memory = ref(false);
 defineExpose({ focus: () => close.value?.focus() });
 </script>
 
@@ -28,43 +33,67 @@ defineExpose({ focus: () => close.value?.focus() });
         <X :size="18" />
       </button>
     </header>
-    <h3>Current draft</h3>
-    <dl>
-      <div>
-        <dt>Words</dt>
-        <dd>{{ words }}</dd>
-      </div>
-      <div>
-        <dt>Characters</dt>
-        <dd>{{ characters }}</dd>
-      </div>
-    </dl>
-    <p>Each chat saves its own draft on this device.</p>
-    <template v-if="usage">
-      <h3>Conversation usage</h3>
-      <ChatUsage :usage="usage" total />
-      <p>
-        Totals include this chat’s variants and partial replies. Inherited turns are excluded. Cost
-        estimates may differ from your bill.
-      </p>
+    <nav>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="!memory"
+        aria-label="Context"
+        @click="memory = false"
+      >
+        <Layers :size="15" /> Context
+      </button>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="memory"
+        aria-label="Memory"
+        @click="memory = true"
+      >
+        <Brain :size="15" /> Memory
+      </button>
+    </nav>
+    <MemoryView v-if="memory" :key="chat.current?.id" />
+    <template v-else>
+      <ContextInspector />
+      <h3>Current draft</h3>
+      <dl>
+        <div>
+          <dt>Words</dt>
+          <dd>{{ words }}</dd>
+        </div>
+        <div>
+          <dt>Characters</dt>
+          <dd>{{ characters }}</dd>
+        </div>
+      </dl>
+      <p>Each chat saves its own draft on this device.</p>
+      <template v-if="usage">
+        <h3>Conversation usage</h3>
+        <ChatUsage :usage="usage" total />
+        <p>
+          Totals include this chat’s variants and partial replies. Inherited turns are excluded.
+          Cost estimates may differ from your bill.
+        </p>
+      </template>
+      <h3>Keyboard shortcuts</h3>
+      <dl>
+        <div>
+          <dt>Send message</dt>
+          <dd><kbd>Enter</kbd></dd>
+        </div>
+        <div>
+          <dt>New line</dt>
+          <dd><kbd>Shift+Enter</kbd></dd>
+        </div>
+        <div v-for="(item, id) in shortcuts" :key="id">
+          <dt>{{ item.label }}</dt>
+          <dd>
+            <kbd>{{ hint(id) }}</kbd>
+          </dd>
+        </div>
+      </dl>
     </template>
-    <h3>Keyboard shortcuts</h3>
-    <dl>
-      <div>
-        <dt>Send message</dt>
-        <dd><kbd>Enter</kbd></dd>
-      </div>
-      <div>
-        <dt>New line</dt>
-        <dd><kbd>Shift+Enter</kbd></dd>
-      </div>
-      <div v-for="(item, id) in shortcuts" :key="id">
-        <dt>{{ item.label }}</dt>
-        <dd>
-          <kbd>{{ hint(id) }}</kbd>
-        </dd>
-      </div>
-    </dl>
   </div>
 </template>
 
@@ -82,8 +111,31 @@ dl div {
   justify-content: space-between;
 }
 header {
+  position: sticky;
+  top: 0;
+  background: var(--re-color-bg-subtle);
+  z-index: 1;
   height: 62px;
   margin-right: -7px;
+}
+nav {
+  display: flex;
+  margin: 0 0 18px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--re-color-bg-muted);
+}
+nav button {
+  flex: 1;
+  font-size: 13px;
+  height: 31px;
+  color: var(--re-color-text-muted);
+  padding-inline: 5px;
+}
+nav button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--re-color-bg);
+  box-shadow: 0 1px 3px #090a1412;
 }
 h2 {
   font-size: 15px;

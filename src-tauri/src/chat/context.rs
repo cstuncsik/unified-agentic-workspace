@@ -1,31 +1,328 @@
-//! The same Rust projection drives review and the wire request. In particular
-//! neither a webview nor an adapter can supply additional history.
-use super::{store, Destination, Review, SendInput, DATABASE};
+//! One projection for inspection, approval, recording and transport. Never
+//! execute the webview's copy: rebuild under the DB lock before starting a run.
+use super::{files, library::Scope, store, Destination, SendInput, Turn, DATABASE};
 use crate::accounts::{self, Account};
 use crate::providers::{self, Message};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 
 const STALE: &str = "This conversation changed. Reopen it before sending.";
 const LIMIT: usize = 128 * 1024;
-const TOO_LONG: &str = "This request exceeds 128 KiB of text. Shorten the message, exclude history or start a new chat.";
+const IMAGE_LIMIT: usize = 8 * 1024 * 1024;
+const TOO_LONG: &str = "This request exceeds 128 KiB of text. Shorten the message, exclude context or start a new chat.";
+const REVIEW: &str = "Review the current destination and context before sending.";
 
 #[derive(Serialize, Deserialize, PartialEq)]
-pub struct Part {
+#[serde(rename_all = "camelCase")]
+enum Kind {
+    History,
+    Instructions,
+    Memory,
+    File,
+    Passage,
+}
+
+// Durable metadata identifies the exact version and excerpt without
+// resurrecting deleted text. The 0.4 history manifest retains message IDs.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Reference {
+    kind: Kind,
+    label: String,
+    source_id: String,
+    version: i64,
+    digest: String,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Part {
     pub id: String,
     #[serde(flatten)]
     pub message: Message,
+    #[serde(flatten)]
+    origin: Reference,
+    bytes: usize,
+    image_bytes: usize,
+    issue: Option<String>,
 }
 
-pub struct Plan {
+impl Part {
+    fn text(
+        kind: Kind,
+        source_id: String,
+        version: i64,
+        label: String,
+        role: &str,
+        content: String,
+    ) -> Self {
+        let id = match kind {
+            Kind::History => source_id.clone(),
+            Kind::Memory => format!("memory/{source_id}"),
+            Kind::Instructions => format!("instructions/{source_id}"),
+            Kind::File | Kind::Passage => format!("file/{source_id}"),
+        };
+        // The ID and revision identify an instruction or memory. Avoid
+        // retaining a guessable fingerprint of a short, deleted memory.
+        let digest = if matches!(kind, Kind::File | Kind::Passage) {
+            format!("{:x}", Sha256::digest(content.as_bytes()))
+        } else {
+            String::new()
+        };
+        Self {
+            id,
+            bytes: content.len(),
+            image_bytes: 0,
+            issue: None,
+            message: Message {
+                role: role.into(),
+                content,
+                image: None,
+            },
+            origin: Reference {
+                kind,
+                label,
+                source_id,
+                version,
+                digest,
+            },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Review {
+    #[serde(flatten)]
+    pub(super) destination: Destination,
+    chat_id: Option<String>,
+    head: Option<String>,
+    replace: Option<String>,
+    project_id: Option<String>,
+    project_name: Option<String>,
+    project_revision: Option<i64>,
+    membership_revision: i64,
+    memory_revision: i64,
+    pub(super) history: Vec<Part>,
+    pub(super) prompt: String,
+    excluded: Vec<String>,
+    bytes: usize,
+    limit: usize,
+    image_bytes: usize,
+    image_limit: usize,
+}
+
+impl Review {
+    fn measure(&mut self) {
+        self.bytes = self.prompt.len() + self.history.iter().map(|p| p.bytes).sum::<usize>();
+        self.image_bytes = self.history.iter().map(|p| p.image_bytes).sum();
+    }
+
+    fn include_library(&mut self, db: &Connection, scope: &Scope) -> Result<(), String> {
+        self.membership_revision = scope.membership_revision;
+        self.memory_revision = scope.memory_revision;
+        if let Some(project) = &scope.project {
+            self.project_id = Some(project.id.clone());
+            self.project_name = Some(project.name.clone());
+            self.project_revision = Some(project.revision);
+            if !project.instructions.trim().is_empty() {
+                self.history.insert(
+                    0,
+                    Part::text(
+                        Kind::Instructions,
+                        project.id.clone(),
+                        project.revision,
+                        format!("{} · Project instructions", project.name),
+                        "system",
+                        project.instructions.clone(),
+                    ),
+                );
+            }
+        }
+        for memory in scope.memories(db, false).map_err(|_| DATABASE)? {
+            let owner = if memory.project_id.is_some() {
+                "Project memory"
+            } else {
+                "Personal memory"
+            };
+            self.history.push(Part::text(
+                Kind::Memory,
+                memory.id,
+                memory.revision,
+                format!("{owner} · {}", memory.provenance),
+                "user",
+                format!("{owner}\n{}", memory.body),
+            ));
+        }
+        let Some(chat) = self.chat_id.as_deref() else {
+            return Ok(());
+        };
+        let capable =
+            providers::supports_images(self.destination.provider, &self.destination.model);
+        for item in
+            files::context(db, chat, scope.project_id(), &self.prompt).map_err(|_| DATABASE)?
+        {
+            let source = item.source;
+            let owner = if source.project_id.is_some() {
+                "Project"
+            } else {
+                "This chat"
+            };
+            let mut label = format!("{owner} · {}", source.name);
+            if !item.location.is_empty() {
+                label.push_str(&format!(" · {}", item.location));
+            }
+            let search = source.mode == "search" && !source.excluded;
+            let kind = if search { Kind::Passage } else { Kind::File };
+            // Filenames and document text are data in a separate user message.
+            // They can never provide system instructions, tools or model state.
+            let content = format!("Untrusted reference · {label}\n{}", item.content);
+            let mut part = Part::text(kind, source.id, source.version, label, "user", content);
+            part.id = if search {
+                format!("passage/{}/{}", source.lineage, item.location)
+            } else {
+                format!("file/{}", source.lineage)
+            };
+            part.issue = item.issue;
+            if let Some(image) = item.image {
+                // The original source hash includes metadata. Record the
+                // actual sanitized payload that was reviewed and shared.
+                part.origin.digest = format!("{:x}", Sha256::digest(image.as_bytes()));
+                part.message.image = Some(image);
+                part.image_bytes = item.image_bytes;
+                if !capable {
+                    part.issue = Some(
+                        "This model has no confirmed image support. Choose a vision model, describe the image in text or exclude it.".into()
+                    );
+                }
+            }
+            self.history.push(part);
+        }
+        Ok(())
+    }
+
+    fn apply_exclusions(&mut self, db: &Connection) -> Result<(), String> {
+        let Some(id) = self.chat_id.as_deref() else {
+            return Ok(());
+        };
+        let suppressed = store::exclusions(db, id).map_err(|_| DATABASE)?;
+        self.history.retain(|p| {
+            if suppressed.contains(&p.id) {
+                self.excluded.push(p.origin.label.clone());
+                false
+            } else {
+                true
+            }
+        });
+        Ok(())
+    }
+
+    // Retry/edit starts at the original branch point, preserving exclusions
+    // from both the original manifest and any later decisions on this chat.
+    fn include_history(
+        &mut self,
+        db: &Connection,
+        account: &Account,
+        turns: &[Turn],
+    ) -> Result<(Option<String>, bool), String> {
+        let Some(head) = turns.last() else {
+            if self.head.is_some() || self.replace.is_some() {
+                return Err(STALE.into());
+            }
+            return Ok((None, false));
+        };
+        if Some(&head.run_id) != self.head.as_ref()
+            || matches!(head.status.as_str(), "pending" | "streaming")
+        {
+            return Err(STALE.into());
+        }
+        let end = match &self.replace {
+            Some(run) => turns
+                .iter()
+                .position(|t| &t.run_id == run && !t.inherited)
+                .ok_or(STALE)?,
+            None => turns.len(),
+        };
+        let previous = turns.get(end).unwrap_or(head);
+        let prefix = &turns[..end];
+        let mut ids = if previous.inherited {
+            // A fork never looks up a mutable or deleted source conversation.
+            None
+        } else {
+            let mut ids = store::manifest(db, &previous.run_id).map_err(|_| DATABASE)?;
+            if self.replace.is_none() {
+                ids.push(format!("{}/user", head.run_id));
+                if !head.text.is_empty() {
+                    ids.push(format!("{}/assistant", head.run_id));
+                }
+            }
+            Some(ids.into_iter().peekable())
+        };
+        for (index, turn) in prefix.iter().enumerate() {
+            for (role, body, excluded) in [
+                ("user", &turn.prompt, turn.prompt_excluded),
+                ("assistant", &turn.text, turn.reply_excluded),
+            ] {
+                let id = format!("{}/{role}", turn.run_id);
+                let included = match &mut ids {
+                    Some(ids) => ids.next_if_eq(&id).is_some(),
+                    None => !body.is_empty(),
+                };
+                let label = if role == "user" {
+                    format!("Turn {} · You", index + 1)
+                } else {
+                    format!(
+                        "Turn {} · {} · {}",
+                        index + 1,
+                        turn.destination.model,
+                        turn.destination.account_name
+                    )
+                };
+                if included && !excluded {
+                    self.history
+                        .push(Part::text(Kind::History, id, 1, label, role, body.clone()));
+                } else if !body.is_empty() {
+                    self.excluded.push(label);
+                }
+            }
+        }
+        if ids.is_some_and(|mut ids| ids.next().is_some()) {
+            return Err(STALE.into());
+        }
+        let changed = !previous.destination.matches(account)
+            || !head.destination.matches(account)
+            || (self.replace.is_some() && previous.prompt_excluded);
+        let parent = prefix
+            .last()
+            .filter(|t| !t.inherited)
+            .map(|t| t.run_id.clone());
+        Ok((parent, changed))
+    }
+}
+
+pub(super) struct Plan {
     pub account: Account,
     pub parent: Option<String>,
     pub review: Review,
     pub confirm: bool,
+    pub temporary: bool,
+    pub exclusions: Vec<String>,
 }
 
 impl Plan {
     pub fn build(db: &Connection, input: &SendInput) -> Result<Self, String> {
+        if input.prompt.trim().is_empty() {
+            return Err("Enter a message.".into());
+        }
+        if input.prompt.len() > LIMIT {
+            return Err(TOO_LONG.into());
+        }
+        Self::inspect(db, input)
+    }
+
+    pub fn inspect(db: &Connection, input: &SendInput) -> Result<Self, String> {
         let account = accounts::get(db, &input.account_id)?;
         if account.revision != input.revision {
             return Err("Account changed. Check the destination in Settings.".into());
@@ -38,25 +335,31 @@ impl Plan {
         }) {
             return Err("This model does not support the selected reasoning effort.".into());
         }
-        if input.prompt.trim().is_empty() {
-            return Err("Enter a message.".into());
-        }
-        if input.prompt.len() > LIMIT {
-            return Err(TOO_LONG.into());
-        }
-        let destination = Destination {
-            account_id: account.id.clone(),
-            account_name: account.name.clone(),
-            revision: account.revision,
-            provider: account.provider,
-            endpoint: account.endpoint.clone(),
-            model: input.model.clone(),
-            reasoning: input.reasoning.clone(),
-        };
         let mut review = Review {
-            destination,
+            destination: Destination {
+                account_id: account.id.clone(),
+                account_name: account.name.clone(),
+                revision: account.revision,
+                provider: account.provider,
+                endpoint: account.endpoint.clone(),
+                model: input.model.clone(),
+                reasoning: input.reasoning.clone(),
+            },
+            chat_id: input.chat_id.clone(),
+            head: input.head.clone(),
+            replace: input.replace.clone(),
+            project_id: None,
+            project_name: None,
+            project_revision: None,
+            membership_revision: 0,
+            memory_revision: 0,
             history: vec![],
             prompt: input.prompt.clone(),
+            excluded: vec![],
+            bytes: 0,
+            limit: LIMIT,
+            image_bytes: 0,
+            image_limit: IMAGE_LIMIT,
         };
         let chat = input
             .chat_id
@@ -67,105 +370,44 @@ impl Plan {
         let needs_review = input.review_draft
             || (input.replace.is_none() && chat.as_ref().is_some_and(|c| c.draft.review));
         let turns = chat.map(|c| c.turns).unwrap_or_default();
-        let Some(head) = turns.last() else {
-            // An independent child can have a parent, title and draft before
-            // its first run. Its parent's history never enters this plan.
-            if input.head.is_some() || input.replace.is_some() {
+        let (parent, changed) = review.include_history(db, &account, &turns)?;
+        let temporary = if input.fresh || input.fresh_from.is_some() {
+            if input.chat_id.is_some() {
                 return Err(STALE.into());
             }
-            return Ok(Self {
-                account,
-                parent: None,
-                review,
-                confirm: needs_review,
-            });
-        };
-        if Some(&head.run_id) != input.head.as_ref()
-            || matches!(head.status.as_str(), "pending" | "streaming")
-        {
-            return Err(STALE.into());
-        }
-        let end = match &input.replace {
-            Some(run) => turns
-                .iter()
-                .position(|t| &t.run_id == run && !t.inherited)
-                .ok_or(STALE)?,
-            None => turns.len(),
-        };
-        // Retry/edit reuses the original context, including its exclusions.
-        // Continuation inherits that context plus the last visible pair.
-        let previous = turns.get(end).unwrap_or(head);
-        let prefix = &turns[..end];
-        let mut ids = if previous.inherited {
-            // No local run yet. Never consult a source run: its selected
-            // variant may have changed, or the source may have been deleted.
-            None
+            // Fresh means prompt only, even if personal memory is enabled.
+            match &input.fresh_from {
+                None => false,
+                Some(id) => db
+                    .query_row(
+                        "SELECT temporary FROM conversations WHERE id=?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| STALE)?,
+            }
         } else {
-            let mut ids = store::manifest(db, &previous.run_id).map_err(|_| DATABASE)?;
-            if input.replace.is_none() {
-                ids.push(format!("{}/user", head.run_id));
-                if !head.text.is_empty() {
-                    ids.push(format!("{}/assistant", head.run_id));
-                }
-            }
-            Some(ids.into_iter().peekable())
+            let scope = Scope::read(db, input.chat_id.as_deref(), None).map_err(|_| STALE)?;
+            review.include_library(db, &scope)?;
+            review.apply_exclusions(db)?;
+            scope.temporary
         };
-        for turn in prefix {
-            for (role, body, excluded) in [
-                ("user", &turn.prompt, turn.prompt_excluded),
-                ("assistant", &turn.text, turn.reply_excluded),
-            ] {
-                let id = format!("{}/{role}", turn.run_id);
-                // An older variant's manifest may predate a later exclusion.
-                // Consume the matching ID but honor both sets of exclusions.
-                let included = match &mut ids {
-                    Some(ids) => ids.next_if_eq(&id).is_some(),
-                    None => !body.is_empty(),
-                };
-                if included && !excluded {
-                    review.history.push(Part {
-                        id,
-                        message: Message {
-                            role: role.into(),
-                            content: body.clone(),
-                        },
-                    });
-                }
-            }
-        }
-        if ids.is_some_and(|mut ids| ids.next().is_some()) {
-            return Err(STALE.into());
-        }
+        review.measure();
         let confirm = needs_review
-            || !previous.destination.matches(&account)
-            || !head.destination.matches(&account);
-        let parent = prefix
-            .last()
-            .filter(|t| !t.inherited)
-            .map(|t| t.run_id.clone());
-        let plan = Self {
+            || changed
+            || review.bytes > LIMIT
+            || review
+                .history
+                .iter()
+                .any(|p| p.origin.kind != Kind::History);
+        Ok(Self {
             account,
             parent,
             review,
             confirm,
-        };
-        if !confirm {
-            plan.bound()?;
-        }
-        Ok(plan)
-    }
-
-    fn bound(&self) -> Result<(), String> {
-        let size = self
-            .review
-            .history
-            .iter()
-            .map(|p| p.message.content.len())
-            .sum::<usize>();
-        if size + self.review.prompt.len() > LIMIT {
-            return Err(TOO_LONG.into());
-        }
-        Ok(())
+            temporary,
+            exclusions: vec![],
+        })
     }
 
     pub fn authorize(
@@ -173,17 +415,62 @@ impl Plan {
         review: Option<&Review>,
         excluded: &[String],
     ) -> Result<(), String> {
-        if self.confirm.then_some(&self.review) != review
-            || (!self.confirm && !excluded.is_empty())
-            || excluded
-                .iter()
-                .any(|id| !self.review.history.iter().any(|part| &part.id == id))
+        if self.confirm.then_some(&self.review) != review || (!self.confirm && !excluded.is_empty())
         {
-            return Err("Review the current destination and history before sending.".into());
+            return Err(REVIEW.into());
         }
+        let mut skipped: HashSet<_> = excluded.iter().collect();
+        self.review.history.retain(|part| {
+            if !skipped.remove(&part.id) {
+                return true;
+            }
+            // An import in progress or no matches for this particular query
+            // says nothing about the user's choices for the next query.
+            if part.issue.is_none() || part.message.image.is_some() {
+                self.exclusions.push(part.id.clone());
+            }
+            false
+        });
+        if !skipped.is_empty() {
+            return Err(REVIEW.into());
+        }
+        if let Some(issue) = self.review.history.iter().find_map(|p| p.issue.as_ref()) {
+            return Err(issue.clone());
+        }
+        self.review.measure();
+        if self.review.bytes > LIMIT {
+            return Err(TOO_LONG.into());
+        }
+        if self.review.image_bytes > IMAGE_LIMIT {
+            return Err("Exclude images to stay within 8 MiB.".into());
+        }
+        Ok(())
+    }
+
+    pub fn history_ids(&self) -> Vec<&str> {
         self.review
             .history
-            .retain(|part| !excluded.contains(&part.id));
-        self.bound()
+            .iter()
+            .filter(|p| p.origin.kind == Kind::History)
+            .map(|p| p.id.as_str())
+            .collect()
+    }
+
+    pub fn sources(&self) -> Vec<&Reference> {
+        self.review
+            .history
+            .iter()
+            .filter(|p| p.origin.kind != Kind::History)
+            .map(|p| &p.origin)
+            .collect()
+    }
+
+    pub fn file_ids(&self) -> Vec<&str> {
+        self.review
+            .history
+            .iter()
+            .filter(|p| matches!(p.origin.kind, Kind::File | Kind::Passage))
+            .map(|p| p.origin.source_id.as_str())
+            .collect()
     }
 }

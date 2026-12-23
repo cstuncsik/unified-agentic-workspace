@@ -1,6 +1,6 @@
 # UAW · Unified Agentic Workspace
 
-**0.4 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_4.md)
+**0.5 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_5.md)
 
 UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, LM Studio and custom OpenAI-compatible servers. Open the app without a provider key, repository, Git, Node or agent CLI. Type a draft locally or resume a saved chat from Recents.
 
@@ -13,6 +13,16 @@ UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, L
 5. Edit a prompt, retry an interrupted reply or regenerate a completed reply to create a variant. The arrows beside the response reopen older variants and their continuations. Each attempt retains its original account and model, even after account removal. Sending again may incur a charge.
 
 Expand a reply’s token count for the input, output and dated cost estimate. Chat details totals all attempts made in this chat, excluding inherited turns. Unknown prices stay unavailable. See [verification and limitations](docs/v1/VERIFICATION_0_3.md) for the estimation method and request limits.
+
+## Choose what the model sees
+
+- **Projects** group chats, instructions and shared files. Create one in the sidebar or move a chat using its **…** menu. A new child or fork starts in the same project. Moving one chat leaves its relatives where they are. Deleting a project detaches all its chats and removes shared context.
+- **Reusable prompts** in the composer insert editable text into the current draft. UAW never appends the rest of your prompt library to a request.
+- **Attach files** with the paperclip, paste or drop. Add files in project settings to share them across that project. Each file can be up to 8 MiB. Small UTF-8 text, Markdown and source files go into the request directly. For larger text and text-based PDFs, use specific terms in your question to find passages locally. UAW shows their lines or page numbers. Still PNG and JPEG images require a supported vision model.
+- **Chat details → Context** shows the proposed request, destination, exclusions and budget. UAW checks 128 KiB of UTF-8 text and 8 MiB of images per request. Provider limits can differ. Review the selected items before sending files, project instructions or memories. Unchecking content keeps it out of later turns in that chat and its forks. **Send in new chat** sends just the new prompt.
+- **Chat details → Memory** lets you enable personal and project memory separately. Write your own entry or review and edit a reply before saving it. Disable a scope to keep entries locally without using them, or delete individual entries. **Temporary chat** keeps local history and skips all memory reads and writes.
+
+Files are imported copies. Use **Replace** to update one. Replacement and removal retire the previous passages immediately, even if extraction fails. Earlier replies can still quote those passages. Sent chat attachments stay on disk while referenced by a message or fork. Deleting a source chat leaves its forks intact.
 
 ## Find and branch conversations
 
@@ -38,7 +48,7 @@ Use **Search chats** to find a title or message, including archived chats and ea
 
 UAW creates `v1/` under the OS app-data directory for `io.n8n.uaw`. The shell starts fresh and leaves 0.1 data in place. The [engine](src-tauri/src/engine.rs) resolves `chat.sqlite`, `config.json`, attachments, transcripts and worktrees there. The [chat migrations](src-tauri/src/db/chat/) have their own history. Credentials have a separate `io.n8n.uaw.v1` service name. No keychain access is needed to start the shell.
 
-Chats, drafts, fork snapshots and partial output are stored locally as readable text in SQLite. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing an endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
+SQLite stores chats, drafts, fork snapshots, partial output, prompts, memories, file bytes and the local full-text index without application-level encryption. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing an endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
 
 Appearance applies immediately. **Save changes** writes executable paths, one argument per line and terminal font size. Saving preserves hand-edited `terminal.theme` colors and unknown fields. The old configuration remains separate.
 

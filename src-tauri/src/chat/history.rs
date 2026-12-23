@@ -1,5 +1,5 @@
 //! History mutations are local. They never acquire credentials or dispatch a run.
-use super::{store, Draft, Engine, Turn, Usage, DATABASE};
+use super::{files, store, Draft, Engine, Turn, Usage, DATABASE};
 use crate::util::{new_id, now_rfc3339};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -165,8 +165,8 @@ impl Engine {
             ("child", "New chat".into())
         };
         tx.execute(
-            "INSERT INTO conversations(id,parent_id,relation,fork_point,title,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO conversations(id,parent_id,relation,fork_point,title,updated_at,project_id,temporary)
+             SELECT ?1,?2,?3,?4,?5,?6,project_id,temporary FROM conversations WHERE id=?2",
             params![child, id, relation, point, title, now_rfc3339()],
         )
         .map_err(|_| DATABASE)?;
@@ -198,7 +198,14 @@ impl Engine {
                 }
                 _ => return Err(invalid.into()),
             }
-            snapshot(&tx, &child, &source.turns[..=end]).map_err(|_| DATABASE)?;
+            let prefix = &source.turns[..=end];
+            snapshot(&tx, &child, prefix).map_err(|_| DATABASE)?;
+            let runs: Vec<_> = prefix.iter().map(|t| t.run_id.as_str()).collect();
+            files::fork(&tx, id, &child, &runs).map_err(|_| DATABASE)?;
+            tx.execute(
+                "INSERT INTO exclusions(chat_id,part_id) SELECT ?2,part_id FROM exclusions WHERE chat_id=?1",
+                [id,&child],
+            ).map_err(|_| DATABASE)?;
         }
         tx.commit().map_err(|_| DATABASE)?;
         Ok(child)
@@ -216,8 +223,8 @@ impl Engine {
 fn snapshot(db: &Connection, id: &str, turns: &[Turn]) -> rusqlite::Result<()> {
     let mut insert = db.prepare(
         "INSERT INTO fork_turns(conversation_id,position,source_run,destination,
-            prompt,reply,status,error,usage,prompt_only,prompt_excluded,reply_excluded)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            prompt,reply,status,error,usage,prompt_only,prompt_excluded,reply_excluded,sources)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
     )?;
     for (position, t) in turns.iter().enumerate() {
         insert.execute(params![
@@ -233,6 +240,7 @@ fn snapshot(db: &Connection, id: &str, turns: &[Turn]) -> rusqlite::Result<()> {
             t.prompt_only,
             t.prompt_excluded,
             t.reply_excluded,
+            store::json(&t.sources)?,
         ])?;
     }
     Ok(())

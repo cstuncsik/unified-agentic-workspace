@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   ArrowUp,
   Brain,
+  Paperclip,
+  BookOpen,
   ChevronDown,
   CodeXml,
   Settings2,
@@ -15,13 +17,29 @@ import {
 } from "@lucide/vue";
 import { enhanceAutosize } from "@relements/core/behaviors/autosize";
 
+import { byteSize } from "../utils/context";
+import FileShelf from "./FileShelf.vue";
+import PromptLibrary from "./PromptLibrary.vue";
+import { useLibraryStore } from "../stores/library";
 import { useChatStore } from "../stores/chat";
 import { providerLabel } from "../stores/providers";
 
 const chat = useChatStore();
+const library = useLibraryStore();
+const shelf = ref<InstanceType<typeof FileShelf>>();
+const promptsOpen = ref(false);
+const dragging = ref(false);
 defineEmits<{ providers: [] }>();
 const draft = defineModel<string>({ required: true });
-const canSend = computed(() => chat.canRun && Boolean(chat.selected && draft.value.trim()));
+// The engine checks the entire request before transmission. Also surface
+// the per-message hard limit while editing very large pasted drafts.
+const limit = 128 * 1024;
+const draftBytes = computed(() =>
+  draft.value.length > limit / 4 ? new TextEncoder().encode(draft.value).byteLength : 0,
+);
+const canSend = computed(
+  () => chat.canRun && draftBytes.value <= limit && Boolean(chat.selected && draft.value.trim()),
+);
 const destination = computed(() => {
   const account = chat.selected?.account;
   return account
@@ -75,6 +93,15 @@ watch(draft, (value) => {
   if (!value) input.value?.style.removeProperty("height");
 });
 
+function usePrompt(text: string) {
+  draft.value = [draft.value, text].filter(Boolean).join("\n\n");
+  void nextTick(() => {
+    autosize?.destroy();
+    autosize = enhanceAutosize(input.value);
+    focus();
+  });
+}
+
 function submit() {
   if (!canSend.value) return;
   void chat.submit();
@@ -86,7 +113,7 @@ function enter(event: KeyboardEvent) {
   if (!event.repeat) submit();
 }
 
-defineExpose({ focus });
+defineExpose({ focus, transfer: (event: DragEvent) => shelf.value?.transfer(event) });
 </script>
 
 <template>
@@ -116,7 +143,23 @@ defineExpose({ focus });
         <X :size="16" />
       </button>
     </div>
-    <div class="composer">
+    <div v-if="library.error" class="notice error" role="alert">
+      {{ library.error }}
+      <button class="re-button" data-variant="secondary" @click="library.refresh()">Reload</button>
+    </div>
+    <div
+      class="composer"
+      data-testid="composer"
+      :class="{ dragging }"
+      @paste="shelf?.transfer($event)"
+      @dragover.prevent="dragging = true"
+      @dragleave="dragging = false"
+      @drop.stop.prevent="
+        dragging = false;
+        shelf?.transfer($event);
+      "
+    >
+      <FileShelf ref="shelf" :files="library.current?.files ?? []" />
       <div v-if="chat.editing" class="notice">
         Editing a message · The original will stay available.
         <button
@@ -143,7 +186,35 @@ defineExpose({ focus });
         @keydown.enter="enter"
         placeholder="Write a message…"
       />
+      <div
+        v-if="draftBytes > 0.8 * limit"
+        class="notice"
+        :class="{ error: draftBytes > limit }"
+        role="status"
+      >
+        Message · {{ byteSize(draftBytes) }} / {{ byteSize(limit) }}
+        {{ draftBytes > limit ? " · Shorten the message to send." : " · Leave room for context." }}
+      </div>
       <div class="actions">
+        <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Attach files"
+          title="Attach, paste or drop files here · PDF, PNG, JPEG, text, Markdown or code · 8 MiB each"
+          :disabled="library.reading"
+          @click="shelf?.pick()"
+        >
+          <Paperclip :size="17" />
+        </button>
+        <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Reusable prompts"
+          title="Reusable prompts"
+          @click="promptsOpen = true"
+        >
+          <BookOpen :size="17" />
+        </button>
         <button
           v-if="!chat.models.length"
           class="re-button connect"
@@ -208,6 +279,14 @@ defineExpose({ focus });
         </button>
       </div>
     </div>
+    <PromptLibrary
+      v-if="promptsOpen"
+      @use="usePrompt"
+      @close="
+        promptsOpen = false;
+        focus();
+      "
+    />
     <p v-if="chat.selected" id="destination" class="destination" :title="destination">
       {{ destination }}
     </p>
@@ -268,6 +347,17 @@ h1 img {
 .composer:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--active);
+}
+.composer.dragging {
+  border-color: var(--accent);
+  background: var(--active);
+}
+.actions .icon {
+  width: 30px;
+  height: 30px;
+}
+.actions .icon + .icon {
+  margin-left: -5px;
 }
 .re-textarea {
   --re-autosize-max-block-size: min(32vh, 255px);
@@ -446,6 +536,21 @@ h1 img {
 @container (width < 490px) {
   .starters {
     max-width: 342px;
+  }
+}
+@container (width < 490px) {
+  .actions {
+    gap: 5px;
+  }
+  .reasoning {
+    width: 42px;
+  }
+  .reasoning select {
+    padding-inline: 24px 18px;
+    color: transparent;
+  }
+  .reasoning option {
+    color: var(--re-color-text);
   }
 }
 @container (width < 420px) {
