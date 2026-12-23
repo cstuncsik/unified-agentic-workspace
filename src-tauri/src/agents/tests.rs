@@ -48,6 +48,33 @@ fn custom_protocol_rejects_unenforceable_requests_and_secret_fields() {
 }
 
 #[test]
+fn terminal_approval_pins_relative_file_arguments_in_the_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(crate::engine::Profile::isolated(dir.path()).unwrap()).unwrap();
+    let root = dir.path().join("checkout");
+    fs::create_dir(&root).unwrap();
+    let program = dir.path().join("agent.exe");
+    fs::write(&program, "fixture").unwrap();
+    fs::write(dir.path().join("ignored.js"), "beside executable").unwrap();
+    fs::write(root.join(".gitignore"), "ignored.js\n").unwrap();
+    let script = root.join("ignored.js");
+    fs::write(&script, "before").unwrap();
+    fs::write(
+        engine.profile().config(),
+        json!({"agents":{"codex":{"bin":program,"args":["ignored.js"]}}}).to_string(),
+    )
+    .unwrap();
+    let inspect = || plan(&engine, "codex", &root).unwrap();
+    let approved = inspect();
+    fs::write(dir.path().join("ignored.js"), "unrelated change").unwrap();
+    assert_eq!(approved, inspect());
+    fs::write(&script, "edited").unwrap();
+    assert_ne!(approved, inspect());
+    fs::remove_file(script).unwrap();
+    assert_ne!(approved, inspect());
+}
+
+#[test]
 fn login_metadata_never_exposes_unrelated_credentials() {
     assert_eq!(
         login(
@@ -130,7 +157,7 @@ async fn custom_agent_requires_live_trust_and_cannot_read_the_workspace() {
     let inspection = Inspection {
         checkout: c.id.clone(),
         path: c.path.clone(),
-        plan: plan(&engine, "custom").unwrap(),
+        plan: plan(&engine, "custom", dir.path()).unwrap(),
         policy: 1,
         snapshot: "stamp".into(),
         settings: vec![],

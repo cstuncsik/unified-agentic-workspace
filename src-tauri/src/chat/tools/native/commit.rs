@@ -198,6 +198,25 @@ pub(super) fn apply(
         authorize()?;
         run(c, index, args, input, commit, &authorize)
     };
+    // Keep Git from racing publication. No lock is overwritten or removed
+    // unless created by this invocation. A failed CAS leaves HEAD and staging intact.
+    authorize()?;
+    let lock_path = dir.join("index.lock");
+    let lock = fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&lock_path)
+        .map_err(|_| ERROR)?;
+    let mut lock = tempfile::NamedTempFile::from_parts(
+        lock,
+        tempfile::TempPath::try_from_path(&lock_path).map_err(|_| ERROR)?,
+    );
+    // Hold the lock throughout the copy. Otherwise Git could replace
+    // the index and restore the approved bytes before the final check.
+    authorize()?;
+    if checkouts::snapshot(c)? != snapshot {
+        return Err(CHANGED.into());
+    }
     fs::copy(&live, &preserved).map_err(|_| ERROR)?;
     invoke(&proposed, &["read-tree", &commit.parent], None)?;
     for change in &commit.changes {
@@ -227,18 +246,6 @@ pub(super) fn apply(
         &["commit-tree", &tree, "-p", &commit.parent, "-F", "-"],
         Some(&commit.message),
     )?;
-    // Keep Git from racing publication. No lock is overwritten or removed
-    // unless created by this invocation. A failed CAS leaves HEAD and staging intact.
-    let lock_path = dir.join("index.lock");
-    let lock = fs::File::options()
-        .write(true)
-        .create_new(true)
-        .open(&lock_path)
-        .map_err(|_| ERROR)?;
-    let mut lock = tempfile::NamedTempFile::from_parts(
-        lock,
-        tempfile::TempPath::try_from_path(&lock_path).map_err(|_| ERROR)?,
-    );
     std::io::copy(
         &mut fs::File::open(preserved).map_err(|_| ERROR)?,
         &mut lock,

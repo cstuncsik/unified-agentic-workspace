@@ -4,7 +4,7 @@ mod git;
 mod lease;
 mod panel;
 
-pub(crate) use git::{git, git_command, snapshot};
+pub(crate) use git::{git, git_command, single_link, snapshot};
 pub(crate) use lease::{acquire, Lease};
 use tauri::{AppHandle, Manager};
 

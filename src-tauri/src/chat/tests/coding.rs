@@ -217,6 +217,33 @@ async fn approved_patch_inspection_child_and_commit_preserve_unrelated_staging_a
 }
 
 #[tokio::test]
+async fn commit_does_not_replace_a_concurrent_index_lock_or_publish_a_ref() {
+    let t = Case::new();
+    fs::write(t.root().join("route"), "Changed route").unwrap();
+    let lock = Path::new(&t.c.git_dir).join("index.lock");
+    let index = Path::new(&t.c.git_dir).join("index");
+    let original = fs::read(&index).unwrap();
+    let head = git(t.root(), &["rev-parse", "HEAD"]);
+    t.run(
+        "edit",
+        vec![call(
+            "git_commit",
+            json!({"paths":["route"],"message":"Update"}),
+        )],
+        async {
+            t.pending().await;
+            fs::write(&lock, b"concurrent git").unwrap();
+            t.decide(true).await;
+        },
+    )
+    .await;
+    assert_eq!(git(t.root(), &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(index).unwrap(), original);
+    assert_eq!(fs::read(lock).unwrap(), b"concurrent git");
+    assert_eq!(t.file(), "Changed route");
+}
+
+#[tokio::test]
 async fn outside_permissions_stale_and_revoked_approvals_never_write() {
     let t = Case::new();
     t.run("inspect", vec![patch()], async {

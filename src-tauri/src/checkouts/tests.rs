@@ -61,6 +61,21 @@ fn worktree(e: &Engine, source: &Checkout, name: &str) -> Checkout {
 }
 
 #[test]
+fn git_rejects_hard_linked_head_and_branch_logs() {
+    let (dir, _e, c) = fixture();
+    let outside = dir.path().join("unrelated");
+    for log in ["logs/HEAD", "logs/refs/heads/main"] {
+        let log = Path::new(&c.git_dir).join(log);
+        let before = fs::read(&log).unwrap();
+        fs::hard_link(&log, &outside).unwrap();
+        assert!(git::git_command(&c).is_err());
+        assert_eq!(fs::read(&outside).unwrap(), before);
+        fs::remove_file(&outside).unwrap();
+        assert!(git::git_command(&c).is_ok());
+    }
+}
+
+#[test]
 fn shared_attachments_do_not_confer_ownership_and_never_remove_files() {
     let (_dir, e, c) = fixture();
     let one = Scope::Chat("one".into());

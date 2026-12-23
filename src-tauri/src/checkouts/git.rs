@@ -206,16 +206,64 @@ fn regular(path: &Path, directory: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn single_link(file: &fs::File) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata().is_ok_and(|m| m.nlink() == 1)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the borrowed file handle and output buffer are live for the call.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        ok != 0 && info.nNumberOfLinks == 1
+    }
+}
+
+// Git appends to reflogs in place. A regular file can still alias a file
+// outside the repository. Object files in local clones may legitimately
+// have multiple links and do not require this check.
+fn reflog(path: &Path) -> Result<(), String> {
+    regular(path, false)?;
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    match options.open(path) {
+        Ok(file) if single_link(&file) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(INVALID.into()),
+    }
+}
+
 pub(super) fn branch_paths(common: &Path, name: &str) -> Result<(), String> {
     for dir in ["refs/heads", "logs/refs/heads"] {
-        let mut path = common.to_owned();
-        for component in Path::new(dir).join(name).components() {
+        let mut path = common.join(dir);
+        let mut parts = Path::new(name).components().peekable();
+        while let Some(component) = parts.next() {
             if !matches!(component, std::path::Component::Normal(_)) {
                 return Err(INVALID.into());
             }
             path.push(component);
-            if path.is_symlink() {
-                return Err(INVALID.into());
+            if parts.peek().is_some() {
+                regular(&path, true)?;
+            } else if dir == "logs/refs/heads" {
+                reflog(&path)?;
+            } else {
+                regular(&path, false)?;
             }
         }
     }
@@ -240,10 +288,11 @@ fn metadata(common: &Path, git_dir: &Path) -> Result<(), String> {
     for path in ["config", "packed-refs", "info/attributes", "info/exclude"] {
         regular(&common.join(path), false)?;
     }
-    for path in ["HEAD", "commondir", "config.worktree", "index", "logs/HEAD"] {
+    for path in ["HEAD", "commondir", "config.worktree", "index"] {
         regular(&git_dir.join(path), false)?;
     }
     regular(&git_dir.join("logs"), true)?;
+    reflog(&git_dir.join("logs/HEAD"))?;
     if common
         .join("objects/info/alternates")
         .try_exists()
@@ -374,7 +423,9 @@ pub(super) fn validate(c: &Checkout) -> Result<Checkout, String> {
 }
 
 pub(crate) fn git_command(c: &Checkout) -> Result<Command, String> {
-    validate(c)?;
+    if validate(c)?.branch != c.branch {
+        return Err(super::CHANGED.into());
+    }
     // Loose object writes target a directory named for the first byte.
     let objects = Path::new(&c.common).join("objects");
     for entry in fs::read_dir(&objects).map_err(|_| INVALID)? {

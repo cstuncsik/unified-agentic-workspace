@@ -16,6 +16,7 @@ pub(crate) use process::command;
 use process::Outcome;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -128,7 +129,7 @@ fn resolve(id: &str, bin: Option<&str>) -> Result<String, String> {
         .ok_or_else(|| MISSING.into())
 }
 
-fn plan(engine: &Engine, id: &str) -> Result<Plan, String> {
+fn plan(engine: &Engine, id: &str, cwd: &Path) -> Result<Plan, String> {
     let label = match id {
         "claude-code" => "Claude Code",
         "gemini" => "Gemini",
@@ -143,15 +144,19 @@ fn plan(engine: &Engine, id: &str) -> Result<Plan, String> {
     let config = config.agents.remove(id).unwrap_or_default();
     let program = resolve(id, config.bin.as_deref())?;
     mcp::validate_agent_args(Some(&program), &config.args)?;
-    // Share the MCP local trust check including the canonical executable,
-    // its contents and any regular-file arguments. Preserve argv[0] for shims.
+    // A PTY resolves file arguments from the checkout, unlike an MCP server
+    // which starts beside its executable. Git snapshots omit ignored scripts.
     let server = mcp::Server {
         endpoint: program.clone(),
         args: config.args.clone(),
         env: BTreeMap::new(),
         secret_env: None,
     };
-    let fingerprint = server.pin().map_err(|_| MISSING)?.launch;
+    server.validate().map_err(|_| MISSING)?;
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&server).map_err(|_| MISSING)?);
+    mcp::hash_launch(&mut hash, &program, &config.args, cwd).map_err(|_| MISSING)?;
+    let fingerprint = format!("{:x}", hash.finalize());
     Ok(Plan {
         id: id.into(),
         label: label.into(),
@@ -218,7 +223,7 @@ fn settings(c: &Checkout) -> Vec<String> {
 fn inspect(engine: &Engine, chat: &str, id: &str) -> Result<Inspection, String> {
     let (c, policy) = current(engine, chat)?;
     Ok(Inspection {
-        plan: plan(engine, id)?,
+        plan: plan(engine, id, Path::new(&c.path))?,
         policy,
         settings: settings(&c),
         snapshot: checkouts::snapshot(&c)?,
@@ -422,12 +427,12 @@ pub(crate) async fn probe_agent(
     Ok(report)
 }
 
-pub(crate) fn prepare(engine: &Engine, id: &str, _checkout: &Checkout) -> Result<Plan, String> {
+pub(crate) fn prepare(engine: &Engine, id: &str, checkout: &Checkout) -> Result<Plan, String> {
     if id != "custom" {
         return Err(RESTRICTED.into());
     }
     let verified = engine.agents.local()?;
-    let fresh = plan(engine, id)?;
+    let fresh = plan(engine, id, Path::new(&checkout.path))?;
     if fresh.fingerprint != verified.fingerprint
         || fresh.program != verified.program
         || !fresh.args.is_empty()
