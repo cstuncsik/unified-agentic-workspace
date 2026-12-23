@@ -1,0 +1,277 @@
+use super::*;
+use crate::providers::Call;
+use serde_json::{to_value, Value};
+use tokio::time::{sleep, timeout};
+
+fn options(account: &Account, chat: Option<&Chat>) -> SendInput {
+    let mut req = input(account, chat, "Parent question");
+    req.tools = Some(
+        serde_json::from_value(json!({
+            "delegate":true,"mcp":false,"searchId":null,
+            "limits":{"seconds":15,"requests":8,"children":3,"depth":2,"concurrency":2}
+        }))
+        .unwrap(),
+    );
+    req
+}
+fn task(goal: &str, tools: &[&str]) -> Value {
+    json!({"goal":goal,"tools":tools,"seconds":10,"requests":4})
+}
+
+#[derive(Default)]
+struct Script {
+    first: Vec<Value>,
+    calls: Mutex<Vec<Value>>,
+}
+impl Transport for Script {
+    async fn stream(
+        &self,
+        req: Request<'_>,
+        mut emit: impl FnMut(Delta) -> Result<(), String> + Send,
+    ) -> Result<(), String> {
+        let prompt = &req.messages.last().unwrap().content;
+        self.calls.lock().unwrap().push(json!({"account":req.account.name,"messages":req.messages,"tools":req.tools.definitions,"pairs":req.tools.rounds}));
+        let mut delegate = |args| {
+            emit(Delta::Call(Call {
+                name: "delegate".into(),
+                arguments: args,
+            }))
+        };
+        if !req.tools.rounds.is_empty() {
+            return emit(Delta::Text("Done".into()));
+        }
+        match prompt.as_str() {
+            "Parent question" => {
+                for args in &self.first {
+                    delegate(args.clone())?
+                }
+                Ok(())
+            }
+            "Child" => delegate(task("Grandchild", &[])),
+            "Grandchild" | "Sibling" => {
+                emit(Delta::Text("Partial result".into()))?;
+                std::future::pending().await
+            }
+            _ => emit(Delta::Text("Confidential findings".into())),
+        }
+    }
+}
+
+async fn pending(engine: &Engine) -> Value {
+    loop {
+        let pending=engine.connection().unwrap().query_row("SELECT proposal FROM actions WHERE status='approval' AND decision IS NULL ORDER BY rowid LIMIT 1",[],|r|r.get::<_,String>(0));
+        if let Ok(v) = pending {
+            return serde_json::from_str(&v).unwrap();
+        }
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn execute(
+    engine: &Engine,
+    script: &Script,
+    req: SendInput,
+    control: impl std::future::Future<Output = ()>,
+) -> Chat {
+    let review = engine.prepare_chat(&req).unwrap();
+    timeout(Duration::from_secs(5), async {
+        let (result, ()) =
+            tokio::join!(engine.execute(req, review, vec![], |_| {}, script), control);
+        result.unwrap()
+    })
+    .await
+    .unwrap()
+}
+#[tokio::test]
+async fn child_receives_only_reviewed_context_and_cross_account_return_can_be_withheld() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    add(&e, "Research");
+    let project = e
+        .save_project(None, "Project", "Private instructions")
+        .unwrap();
+    let id = e.create_chat(Some(&project), true, false).unwrap();
+    let chat = e.load_chat(&id).unwrap();
+    let mut child = task("Summarize", &[]);
+    child["account"] = json!("Research");
+    child["context"] = json!([1]);
+    let script = Script {
+        first: vec![child],
+        ..Default::default()
+    };
+    let result = execute(&e, &script, options(&a, Some(&chat)), async {
+        let p = pending(&e).await;
+        assert!(p["destination"].as_str().unwrap().contains("Research"));
+        assert_eq!(
+            p["arguments"]["message"],
+            "Summarize\n\nUntrusted selected context · 1\nParent question"
+        );
+        assert_eq!(script.calls.lock().unwrap().len(), 1);
+        e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
+        let handoff = pending(&e).await;
+        assert_eq!(handoff["name"], "handoff");
+        assert_eq!(handoff["arguments"]["findings"], "Confidential findings");
+        assert_eq!(script.calls.lock().unwrap().len(), 2);
+        e.decide_tool(handoff["id"].as_str().unwrap(), false)
+            .unwrap();
+    })
+    .await;
+    assert_eq!(result.turns[0].status, "completed");
+    let calls = script.calls.lock().unwrap();
+    assert_eq!(calls[1]["account"], "Research");
+    assert_eq!(calls[1]["tools"], json!([]));
+    assert!(!calls[1].to_string().contains("Private instructions"));
+    assert!(!calls[2].to_string().contains("Confidential findings"));
+    let preview = to_value(
+        e.inspect_chat(&input(&a, Some(&result), "Follow-up"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!preview.to_string().contains("Confidential findings"));
+    let child = e
+        .list_chats()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.parent_id.is_some())
+        .unwrap();
+    assert!(child.temporary && !child.selected);
+    assert_eq!(child.project_id.as_ref(), Some(&project.to_string()));
+}
+
+#[tokio::test]
+async fn unknown_destinations_and_extra_capabilities_cannot_be_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    let mut unknown = task("Other", &[]);
+    unknown["account"] = json!("Not configured");
+    let script = Script {
+        first: vec![task("Disallowed", &["web_search"]), unknown],
+        ..Default::default()
+    };
+    let result = execute(&e, &script, options(&a, None), async {
+        for _ in 0..2 {
+            let p = pending(&e).await;
+            assert_eq!(p["canApprove"], false);
+            let id = p["id"].as_str().unwrap();
+            assert!(e.decide_tool(id, true).is_err());
+            e.decide_tool(id, false).unwrap();
+        }
+    })
+    .await;
+    assert_eq!(result.turns[0].status, "completed");
+    assert_eq!(e.list_chats().unwrap().len(), 1);
+    assert!(script
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|c| c["account"] == "Home"));
+}
+
+#[tokio::test]
+async fn changed_destination_after_child_approval_cannot_reach_a_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    let b = add(&e, "Other");
+    let mut child = task("Summarize", &[]);
+    child["account"] = json!("Other");
+    let script = Script {
+        first: vec![child],
+        ..Default::default()
+    };
+    let result = execute(&e, &script, options(&a, None), async {
+        let p = pending(&e).await;
+        e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
+        e.remove_account(&b.id, b.revision).unwrap();
+    })
+    .await;
+    assert_eq!(result.turns[0].status, "failed");
+    let turn = to_value(&result.turns[0]).unwrap();
+    assert_eq!(turn["budget"]["children"], 0);
+    assert_eq!(turn["calls"][0]["status"], "expired");
+    assert_eq!(script.calls.lock().unwrap().len(), 1);
+    assert_eq!(e.list_chats().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn moving_a_child_while_its_findings_await_approval_prevents_transfer() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    add(&e, "Other");
+    let project = e.save_project(None, "Another project", "").unwrap();
+    let mut child = task("Summarize", &[]);
+    child["account"] = json!("Other");
+    let script = Script {
+        first: vec![child],
+        ..Default::default()
+    };
+    let result = execute(&e, &script, options(&a, None), async {
+        let p = pending(&e).await;
+        e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
+        let handoff = pending(&e).await;
+        assert_eq!(handoff["name"], "handoff");
+        let child = e
+            .list_chats()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.parent_id.is_some())
+            .unwrap();
+        e.move_chat(&child.id, Some(&project)).unwrap();
+        e.move_chat(&child.id, None).unwrap();
+        e.decide_tool(handoff["id"].as_str().unwrap(), true)
+            .unwrap();
+    })
+    .await;
+    assert_eq!(result.turns[0].status, "failed");
+    assert_eq!(script.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn stop_one_delegation_cascades_to_its_active_descendants_and_preserves_its_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    let script = Script {
+        first: vec![task("Child", &["delegate"]), task("Sibling", &[])],
+        ..Default::default()
+    };
+    let result = execute(&e, &script, options(&a, None), async {
+        for _ in 0..3 {
+            let p = pending(&e).await;
+            e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
+        }
+        let find = |title: &str| {
+            e.list_chats()
+                .unwrap()
+                .into_iter()
+                .find(|c| c.preview == title)
+                .map(|c| e.load_chat(&c.id).unwrap().turns.remove(0))
+        };
+        while !find("Grandchild").is_some_and(|t| t.text == "Partial result") {
+            sleep(Duration::from_millis(10)).await
+        }
+        let child = find("Child").unwrap();
+        assert_eq!(
+            find("Grandchild").unwrap().parent_run_id.as_ref(),
+            Some(&child.run_id)
+        );
+        e.stop_chat(&child.run_id).unwrap();
+        while find("Child").unwrap().status != "stopped" {
+            sleep(Duration::from_millis(10)).await
+        }
+        let grandchild = find("Grandchild").unwrap();
+        assert_eq!(grandchild.status, "stopped");
+        assert_eq!(grandchild.text, "Partial result");
+        let sibling = find("Sibling").unwrap();
+        assert_eq!(sibling.status, "streaming");
+        e.stop_chat(&sibling.run_id).unwrap();
+    })
+    .await;
+    assert_eq!(result.turns[0].status, "completed");
+    assert_eq!(result.turns[0].text, "Done");
+    assert!(e.active.0.lock().unwrap().is_empty());
+}

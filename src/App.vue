@@ -21,6 +21,7 @@ const chat = useChatStore();
 const library = useLibraryStore();
 const { draft } = storeToRefs(chat);
 const providerSettings = ref(false);
+const toolSettings = ref(false);
 const settingsOpen = ref(false);
 const detailsOpen = ref(false);
 const screenWidth = ref(window.innerWidth);
@@ -80,8 +81,9 @@ async function toggleDetails() {
   else detailsButton.value?.focus();
 }
 
-function openSettings(providers = false) {
+function openSettings(providers = false, tools = false) {
   providerSettings.value = providers;
+  toolSettings.value = tools;
   settingsOpen.value = true;
 }
 
@@ -246,8 +248,18 @@ onUnmounted(() => {
         </button>
       </header>
       <div class="conversation" :class="{ started: chat.current }" @drop.prevent="drop">
-        <ChatTranscript v-if="chat.current" :conversation="chat.current" :match="match" />
-        <ChatComposer ref="composer" v-model="draft" @providers="openSettings(true)" />
+        <ChatTranscript
+          v-if="chat.current"
+          :conversation="chat.current"
+          :match="match"
+          @open="navigate"
+        />
+        <ChatComposer
+          ref="composer"
+          v-model="draft"
+          @providers="openSettings(true)"
+          @tools="openSettings(false, true)"
+        />
       </div>
     </main>
     <div
@@ -288,10 +300,16 @@ onUnmounted(() => {
     <DestinationReview
       v-if="chat.pending"
       :review="chat.pending.review"
+      :fresh="chat.pending.input.fresh"
       @cancel="chat.pending = null"
       @approve="chat.approve"
     />
-    <SettingsView v-if="settingsOpen" :providers="providerSettings" @close="settingsOpen = false" />
+    <SettingsView
+      v-if="settingsOpen"
+      :providers="providerSettings"
+      :tools="toolSettings"
+      @close="settingsOpen = false"
+    />
     <ConfirmDialog />
   </div>
 </template>

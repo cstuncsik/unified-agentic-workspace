@@ -7,6 +7,7 @@ pub(crate) mod library;
 mod store;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tools;
 mod usage;
 
 use crate::accounts::{Account, Provider};
@@ -19,10 +20,10 @@ pub use history::{ChatChange, SearchHit};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 pub(crate) use store::recover;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 use usage::Usage;
 
 const DATABASE: &str = "Could not save or load the conversation. Check disk space and reopen UAW.";
@@ -30,6 +31,7 @@ const DATABASE: &str = "Could not save or load the conversation. Check disk spac
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendInput {
+    tools: Option<tools::Options>,
     chat_id: Option<String>,
     fresh_from: Option<String>,
     #[serde(default)]
@@ -71,6 +73,7 @@ impl Destination {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    activity: Option<String>,
     project_id: Option<String>,
     temporary: bool,
     id: String,
@@ -106,6 +109,11 @@ pub struct Chat {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Turn {
+    activity: Option<String>,
+    parent_run_id: Option<String>,
+    parent_chat_id: Option<String>,
+    budget: Option<tools::Budget>,
+    calls: Vec<tools::Action>,
     sources: Vec<context::Reference>,
     run_id: String,
     prompt: String,
@@ -135,14 +143,15 @@ struct Request<'a> {
     model: &'a str,
     reasoning: Option<&'a str>,
     messages: &'a [Message],
+    tools: providers::Tools<'a>,
 }
 
-trait Transport {
-    async fn stream(
+trait Transport: Sync {
+    fn stream(
         &self,
         request: Request<'_>,
         emit: impl FnMut(Delta) -> Result<(), String> + Send,
-    ) -> Result<(), String>;
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send;
 }
 
 struct Http;
@@ -152,12 +161,13 @@ impl Transport for Http {
         req: Request<'_>,
         emit: impl FnMut(Delta) -> Result<(), String> + Send,
     ) -> Result<(), String> {
-        providers::stream(
+        providers::stream_with_tools(
             req.account,
             req.key,
             req.model,
             req.reasoning,
             req.messages,
+            req.tools,
             emit,
         )
         .await
@@ -166,18 +176,77 @@ impl Transport for Http {
 
 #[derive(Default)]
 struct Progress {
+    calls: Vec<providers::Call>,
     text: String,
     usage: providers::Usage,
     dirty: bool,
 }
 
 #[derive(Default)]
-pub(crate) struct ActiveRuns(Mutex<HashMap<String, Arc<Notify>>>);
+pub(crate) struct ActiveRuns(Mutex<HashMap<String, Signal>>);
+
+struct Signal {
+    parent: Option<String>,
+    tx: watch::Sender<bool>,
+}
+
+impl ActiveRuns {
+    fn enter<'a>(&'a self, id: &'a str, parent: Option<&str>) -> Result<ActiveRun<'a>, String> {
+        let (tx, cancel) = watch::channel(false);
+        let mut active = self.0.lock().map_err(|_| DATABASE)?;
+        if active.contains_key(id) {
+            return Err("This operation is already running.".into());
+        }
+        if parent.is_some_and(|p| active.get(p).is_none_or(|s| *s.tx.borrow())) {
+            return Err("Parent stopped.".into());
+        }
+        active.insert(
+            id.into(),
+            Signal {
+                parent: parent.map(str::to_owned),
+                tx: tx.clone(),
+            },
+        );
+        Ok(ActiveRun {
+            runs: self,
+            id,
+            cancel,
+            tx,
+        })
+    }
+
+    fn stop(&self, id: Option<&str>) -> Result<(), String> {
+        let active = self.0.lock().map_err(|_| DATABASE)?;
+        for (run, signal) in active.iter() {
+            let mut current = Some(run.as_str());
+            while let Some(key) = current {
+                if id.is_none() || id == Some(key) {
+                    signal.tx.send_replace(true);
+                    break;
+                }
+                current = active.get(key).and_then(|p| p.parent.as_deref());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let _ = self.stop(None);
+        for _ in 0..60 {
+            if self.0.lock().is_ok_and(|a| a.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
 
 // Keep ownership through the final transaction, even if Stop was requested.
 // If execution is dropped early, the last checkpoint is recoverable on read.
 struct ActiveRun<'a> {
     runs: &'a ActiveRuns,
+    cancel: watch::Receiver<bool>,
+    tx: watch::Sender<bool>,
     id: &'a str,
 }
 impl Drop for ActiveRun<'_> {
@@ -239,10 +308,7 @@ impl Engine {
     }
 
     pub fn stop_chat(&self, run: &str) -> Result<(), String> {
-        if let Some(cancel) = self.active.0.lock().map_err(|_| DATABASE)?.get(run) {
-            cancel.notify_one();
-        }
-        Ok(())
+        self.active.stop(Some(run))
     }
 
     pub async fn send_chat(
@@ -250,7 +316,7 @@ impl Engine {
         input: SendInput,
         review: Option<Review>,
         excluded: Vec<String>,
-        update: impl FnMut(Update),
+        update: impl FnMut(Update) + Send,
     ) -> Result<Chat, String> {
         self.execute(input, review, excluded, update, &Http).await
     }
@@ -260,21 +326,12 @@ impl Engine {
         input: SendInput,
         review: Option<Review>,
         excluded: Vec<String>,
-        mut update: impl FnMut(Update),
+        mut update: impl FnMut(Update) + Send,
         transport: &impl Transport,
     ) -> Result<Chat, String> {
         let run = new_id();
         let chat = input.chat_id.clone().unwrap_or_else(new_id);
-        let stopped = Arc::new(Notify::new());
-        self.active
-            .0
-            .lock()
-            .map_err(|_| DATABASE)?
-            .insert(run.clone(), stopped.clone());
-        let _owner = ActiveRun {
-            runs: &self.active,
-            id: &run,
-        };
+        let owner = self.active.enter(&run, None)?;
         let (plan, snapshot) = {
             let mut db = self.connection()?;
             let mut plan = Plan::build(&db, &input)?;
@@ -304,74 +361,22 @@ impl Engine {
             content: input.prompt,
             image: None,
         });
-        let key = self.credential(&plan.account);
-        let progress = Mutex::new(Progress::default());
-        let mut usage = Usage::default();
-        let result = match key {
-            Ok(key) => {
-                let request = Request {
-                    account: &plan.account,
-                    key: key.as_deref(),
-                    model: &input.model,
-                    reasoning: input.reasoning.as_deref(),
-                    messages: &messages,
-                };
-                // A text approximation would undercount images. Prefer
-                // unavailable input and cost until the provider reports usage.
-                let input_chars = if messages.iter().any(|m| m.image.is_some()) {
-                    0
-                } else {
-                    messages.iter().map(|m| m.content.chars().count()).sum()
-                };
-                let measure = |p: &Progress| {
-                    Usage::measure(
-                        plan.account.provider,
-                        &input.model,
-                        p.usage,
-                        input_chars,
-                        &p.text,
-                    )
-                };
-                let result = receive(request, transport, &stopped, &progress, |p| {
-                    self.checkpoint(&run, p, &measure(p))?;
-                    update(Update::Partial {
-                        run_id: run.clone(),
-                        text: p.text.clone(),
-                    });
-                    Ok(())
-                })
-                .await;
-                let progress = progress.lock().map_err(|_| DATABASE)?;
-                if !progress.text.is_empty()
-                    || progress.usage != providers::Usage::default()
-                    || result == Ok("completed")
-                {
-                    usage = measure(&progress);
-                }
-                result
-            }
-            Err(error) => Err(error),
-        };
-        let progress = progress.into_inner().map_err(|_| DATABASE)?;
-        let (status, error) = match result {
-            Ok(status) => (status, None),
-            Err(error) => ("failed", Some(error)),
-        };
-        store::seal(
-            &mut *self.connection()?,
-            &run,
-            status,
-            error.as_deref(),
-            &progress.text,
-            &usage,
-        )
-        .map_err(|_| DATABASE)?;
-        self.load_chat(&chat)
-    }
-
-    fn checkpoint(&self, run: &str, p: &Progress, usage: &Usage) -> Result<(), String> {
-        store::checkpoint(&mut *self.connection()?, run, &p.text, usage)
-            .map_err(|_| DATABASE.into())
+        let share = plan.review.tools.as_ref().map(|t| t.share(&run));
+        tools::Execution {
+            engine: self,
+            transport,
+            run: run.clone(),
+            chat,
+            account: plan.account,
+            destination: plan.review.destination,
+            messages,
+            catalog: plan.review.tools,
+            share,
+            cancel: owner.cancel.clone(),
+            signal: owner.tx.clone(),
+        }
+        .drive(&mut update)
+        .await
     }
 }
 
@@ -380,7 +385,7 @@ impl Engine {
 async fn receive(
     request: Request<'_>,
     transport: &impl Transport,
-    stopped: &Notify,
+    mut stopped: watch::Receiver<bool>,
     progress: &Mutex<Progress>,
     mut flush: impl FnMut(&Progress) -> Result<(), String>,
 ) -> Result<&'static str, String> {
@@ -389,6 +394,7 @@ async fn receive(
         match delta {
             Delta::Text(text) => p.text.push_str(&text),
             Delta::Usage(usage) => p.usage = usage,
+            Delta::Call(call) => p.calls.push(call),
         }
         p.dirty = true;
         Ok(())
@@ -399,7 +405,7 @@ async fn receive(
     loop {
         tokio::select! {
             biased;
-            _ = stopped.notified() => return Ok("stopped"),
+            _ = stopped.wait_for(|v|*v) => return Ok("stopped"),
             result = &mut response => return result.map(|()| "completed"),
             _ = clock.tick() => {
                 let mut p = progress.lock().map_err(|_| DATABASE)?;

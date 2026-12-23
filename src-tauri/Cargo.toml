@@ -1,6 +1,6 @@
 [package]
 name = "uaw"
-version = "0.5.0-dev.0"
+version = "0.6.0-dev.0"
 description = "Unified Agentic Workspace"
 authors = ["you"]
 edition = "2021"
@@ -26,8 +26,12 @@ uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
 dirs = "6"
 libc = "0.2"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "query"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "process", "io-util"] }
+futures-util = "0.3"
+regex = "1"
+jsonschema = { version = "0.37", default-features = false }
+open = "5"
 url = "2"
 base64 = "0.22"
 sha2 = "0.10"
@@ -45,6 +49,7 @@ keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["async-secret-service", "crypto-rust"] }
@@ -52,3 +57,8 @@ keyring = { version = "3", features = ["async-secret-service", "crypto-rust"] }
 [dev-dependencies]
 portable-pty = "0.9"
 tempfile = "3"
+
+# Stdio trust checks hash the executable before every launch. Large runtimes
+# should fit within the same preflight timeout in debug builds and releases.
+[profile.dev.package."sha2:0.10"]
+opt-level = 3

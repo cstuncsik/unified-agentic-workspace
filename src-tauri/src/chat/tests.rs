@@ -21,6 +21,7 @@ fn add(engine: &Engine, name: &str) -> Account {
 
 fn input(account: &Account, chat: Option<&Chat>, prompt: &str) -> SendInput {
     SendInput {
+        tools: None,
         chat_id: chat.map(|c| c.id.clone()),
         head: chat
             .and_then(|c| c.turns.last())
@@ -387,3 +388,6 @@ async fn failed_seal_does_not_claim_an_orphan_is_still_streaming() {
 mod history;
 
 mod library;
+
+mod delegation;
+mod permissions;

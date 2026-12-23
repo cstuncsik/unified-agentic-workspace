@@ -75,9 +75,9 @@ impl<'a> PublicText<'a> {
         Ok(ready)
     }
 
-    pub fn finish(self) -> Result<String, String> {
+    pub fn finish(self, has_calls: bool) -> Result<String, String> {
         if matches!(self.phase, Phase::Thinking)
-            || (self.bytes == 0 && self.pending.trim().is_empty())
+            || (!has_calls && self.bytes == 0 && self.pending.trim().is_empty())
         {
             return Err(
                 "The model returned no visible text. Check the model and reasoning settings."
@@ -117,6 +117,6 @@ mod tests {
     fn preserves_partial_matches_at_normal_completion() {
         let mut text = PublicText::new(Some("secret-key"), false);
         assert_eq!(text.push("first sec").unwrap(), "first ");
-        assert_eq!(text.finish().unwrap(), "sec");
+        assert_eq!(text.finish(false).unwrap(), "sec");
     }
 }

@@ -6,7 +6,7 @@ import ContextList from "./ContextList.vue";
 import { budget } from "../utils/context";
 import type { Review } from "../types/chat";
 
-const props = defineProps<{ review: Review }>();
+const props = defineProps<{ review: Review; fresh?: boolean }>();
 defineEmits<{ cancel: []; approve: [excluded: string[], fresh: boolean] }>();
 const dialog = ref<HTMLDialogElement>();
 const excluded = ref<string[]>([]);
@@ -46,7 +46,12 @@ onMounted(() => dialog.value?.showModal());
       <button class="re-button" data-variant="ghost" autofocus @click="$emit('cancel')">
         Cancel
       </button>
-      <button class="re-button" data-variant="secondary" @click="$emit('approve', [], true)">
+      <button
+        v-if="!fresh"
+        class="re-button"
+        data-variant="secondary"
+        @click="$emit('approve', [], true)"
+      >
         <SquarePen :size="15" /> Send in new chat
       </button>
       <button

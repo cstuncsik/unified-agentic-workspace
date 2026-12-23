@@ -93,7 +93,7 @@ fn key_error(e: KeyStoreError) -> String {
     .into()
 }
 
-fn read_key(store: &dyn KeyStore, key_ref: &str) -> Result<String, String> {
+pub(crate) fn read_key(store: &dyn KeyStore, key_ref: &str) -> Result<String, String> {
     store
         .get(key_ref)
         .map_err(key_error)?
@@ -148,7 +148,7 @@ pub(crate) fn get(db: &Connection, id: &str) -> Result<Account, String> {
 
 // Adapt the legacy insert/rollback pattern to rotation and removal. The caller
 // serializes account writers, but never holds SQLite across keychain I/O.
-fn replace_key<T>(
+pub(crate) fn replace_key<T>(
     store: &dyn KeyStore,
     previous: Option<&str>,
     key: Option<&str>,

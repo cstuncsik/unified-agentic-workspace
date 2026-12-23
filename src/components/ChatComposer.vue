@@ -14,11 +14,14 @@ import {
   ListChecks,
   PenLine,
   Telescope,
+  Wrench,
 } from "@lucide/vue";
 import { enhanceAutosize } from "@relements/core/behaviors/autosize";
 
 import { byteSize } from "../utils/context";
+import { useConfirm } from "../composables/useConfirm";
 import FileShelf from "./FileShelf.vue";
+import RunOptionsDialog from "./tools/RunOptionsDialog.vue";
 import PromptLibrary from "./PromptLibrary.vue";
 import { useLibraryStore } from "../stores/library";
 import { useChatStore } from "../stores/chat";
@@ -29,7 +32,43 @@ const library = useLibraryStore();
 const shelf = ref<InstanceType<typeof FileShelf>>();
 const promptsOpen = ref(false);
 const dragging = ref(false);
-defineEmits<{ providers: [] }>();
+defineEmits<{ providers: []; tools: [] }>();
+const toolsOpen = ref(false);
+const { confirm } = useConfirm();
+const hasTools = computed(() => {
+  const options = chat.toolChoice?.options;
+  return Boolean(options?.searchId || options?.mcp || options?.delegate);
+});
+const clearLabel = computed(() =>
+  hasTools.value ? "Turn off tools and keep limits" : "Remove limits",
+);
+async function clearOptions() {
+  if (hasTools.value) return chat.clearTools();
+  const limits = chat.toolChoice?.options.limits;
+  if (!limits) return;
+  const warning =
+    limits.spendUsd == null
+      ? "The shared limits will no longer apply to your next message."
+      : `This removes your $${limits.spendUsd} spending cap and all other shared limits for the next message.`;
+  if (await confirm(warning, "Remove limits?", "Remove limits")) {
+    if (!chat.busy && chat.toolChoice?.options.limits === limits) chat.toolChoice = undefined;
+  }
+}
+const setup = computed(() => {
+  const choice = chat.toolChoice;
+  if (!choice) return "";
+  const { limits, mcp, delegate } = choice.options;
+  return [
+    choice.search && "Search via " + choice.search,
+    mcp && "MCP",
+    delegate && "Delegation",
+    limits.seconds + "s",
+    limits.requests + " requests",
+    limits.spendUsd != null && "$" + limits.spendUsd + " cap",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+});
 const draft = defineModel<string>({ required: true });
 // The engine checks the entire request before transmission. Also surface
 // the per-message hard limit while editing very large pasted drafts.
@@ -174,6 +213,26 @@ defineExpose({ focus, transfer: (event: DragEvent) => shelf.value?.transfer(even
       <div v-else-if="chat.reviewDraft" class="notice">
         Child result added to your draft. Review the message and destination before sending.
       </div>
+      <div v-if="chat.toolChoice" class="notice setup">
+        <button
+          class="re-button"
+          data-variant="ghost"
+          :disabled="chat.busy"
+          @click="toolsOpen = true"
+        >
+          <Wrench :size="14" /><span>{{ chat.toolWarning || setup }}</span>
+        </button>
+        <button
+          class="re-button icon"
+          data-variant="ghost"
+          :aria-label="clearLabel"
+          :title="clearLabel"
+          :disabled="chat.busy"
+          @click="clearOptions"
+        >
+          <X :size="15" />
+        </button>
+      </div>
       <textarea
         ref="input"
         v-model="draft"
@@ -214,6 +273,17 @@ defineExpose({ focus, transfer: (event: DragEvent) => shelf.value?.transfer(even
           @click="promptsOpen = true"
         >
           <BookOpen :size="17" />
+        </button>
+        <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Tools and limits"
+          title="Tools and limits"
+          :aria-pressed="!!chat.toolChoice"
+          :disabled="chat.busy"
+          @click="toolsOpen = true"
+        >
+          <Wrench :size="17" />
         </button>
         <button
           v-if="!chat.models.length"
@@ -279,6 +349,17 @@ defineExpose({ focus, transfer: (event: DragEvent) => shelf.value?.transfer(even
         </button>
       </div>
     </div>
+    <RunOptionsDialog
+      v-if="toolsOpen"
+      @close="
+        toolsOpen = false;
+        focus();
+      "
+      @settings="
+        toolsOpen = false;
+        $emit('tools');
+      "
+    />
     <PromptLibrary
       v-if="promptsOpen"
       @use="usePrompt"
@@ -465,6 +546,27 @@ h1 img {
   padding-inline: 6px;
   height: 27px;
   font-size: inherit;
+}
+.setup {
+  margin: -7px 0 7px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--active);
+}
+.setup button:first-child,
+.actions button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.setup button:first-child {
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  font-size: 12px;
+  padding-block: 4px;
+}
+.setup span {
+  overflow-wrap: anywhere;
 }
 .error {
   color: var(--re-color-danger-text);

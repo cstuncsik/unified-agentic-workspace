@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { Cable, SlidersHorizontal, X } from "@lucide/vue";
+import { computed, defineAsyncComponent, onMounted, ref } from "vue";
+import { Cable, SlidersHorizontal, Wrench, X } from "@lucide/vue";
 import { useAppConfigStore } from "../stores/appConfig";
 import { useConfirm } from "../composables/useConfirm";
 import type { EditConfig } from "../types/appConfig";
 import ThemeToggle from "./ThemeToggle.vue";
 import ProvidersView from "./ProvidersView.vue";
 
-const props = defineProps<{ providers?: boolean }>();
-const showProviders = ref(props.providers);
+const ToolsView = defineAsyncComponent(() => import("./tools/ToolsView.vue"));
+type Section = "general" | "providers" | "tools";
+const props = defineProps<{ providers?: boolean; tools?: boolean }>();
+const section = ref<Section>(props.tools ? "tools" : props.providers ? "providers" : "general");
+const toolsView = ref<InstanceType<typeof ToolsView>>();
 const providersView = ref<InstanceType<typeof ProvidersView>>();
 const emit = defineEmits<{ close: [] }>();
 const appConfig = useAppConfigStore();
@@ -51,12 +54,16 @@ onMounted(async () => {
   }
 });
 
-async function showGeneral() {
-  if (!providersView.value || (await providersView.value.canLeave())) showProviders.value = false;
+async function switchTo(next: Section) {
+  if (section.value === next) return;
+  if (providersView.value && !(await providersView.value.canLeave())) return;
+  if (toolsView.value && !(await toolsView.value.canLeave())) return;
+  section.value = next;
 }
 
 async function close() {
   if (submitting.value) return;
+  if (toolsView.value && !(await toolsView.value.canLeave())) return;
   if (providersView.value && !(await providersView.value.canLeave())) return;
   if (
     dirty.value &&
@@ -121,22 +128,34 @@ async function save() {
       <button
         class="re-button"
         data-variant="ghost"
-        :aria-pressed="!showProviders"
-        @click="showGeneral"
+        :aria-pressed="section === 'general'"
+        @click="switchTo('general')"
       >
         <SlidersHorizontal :size="16" /> General
       </button>
       <button
         class="re-button"
         data-variant="ghost"
-        :aria-pressed="showProviders"
+        :aria-pressed="section === 'providers'"
         data-testid="providers-tab"
-        @click="showProviders = true"
+        @click="switchTo('providers')"
       >
         <Cable :size="16" /> Providers
       </button>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="section === 'tools'"
+        data-testid="tools-tab"
+        @click="switchTo('tools')"
+      >
+        <Wrench :size="16" /> Tools
+      </button>
     </nav>
-    <div v-if="showProviders" class="re-dialog__body">
+    <div v-if="section === 'tools'" class="re-dialog__body">
+      <ToolsView ref="toolsView" />
+    </div>
+    <div v-else-if="section === 'providers'" class="re-dialog__body">
       <ProvidersView ref="providersView" />
     </div>
     <div v-else class="re-dialog__body">
@@ -191,7 +210,7 @@ async function save() {
       </form>
       <p v-else-if="!error" role="status">Loading settings…</p>
     </div>
-    <footer v-if="!showProviders" class="re-dialog__footer">
+    <footer v-if="section === 'general'" class="re-dialog__footer">
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-else role="status">
         {{ saved ? "Settings saved." : "Appearance changes apply immediately." }}
@@ -234,6 +253,7 @@ nav {
   padding: 14px 24px 0;
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
 }
 nav button {
   color: var(--re-color-text-muted);
@@ -305,6 +325,17 @@ footer p {
   color: var(--re-color-danger-text);
 }
 @container (width < 530px) {
+  nav {
+    padding: 12px 14px 0;
+    gap: 2px;
+  }
+  nav button {
+    font-size: 13px;
+    padding-inline: 9px;
+  }
+  .re-dialog__body {
+    padding: 16px;
+  }
   .agents {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

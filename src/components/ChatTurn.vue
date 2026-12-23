@@ -19,8 +19,11 @@ import { providerLabel } from "../stores/providers";
 import type { Turn } from "../types/chat";
 import { renderMarkdown } from "../utils/markdown";
 import ChatUsage from "./ChatUsage.vue";
+import ToolAction from "./tools/ToolAction.vue";
+import RunBudget from "./tools/RunBudget.vue";
 
 const props = defineProps<{ turn: Turn }>();
+const emit = defineEmits<{ open: [id: string, runId?: string] }>();
 const chat = useChatStore();
 const library = useLibraryStore();
 const remembering = ref(false);
@@ -131,11 +134,38 @@ async function copyCode(event: MouseEvent) {
         <span>{{ providerLabel(turn.provider) }} · {{ turn.accountName }}</span>
         <span v-if="turn.reasoning">· {{ turn.reasoning }} reasoning</span>
       </header>
+      <button
+        v-if="turn.parentChatId && chat.byId.has(turn.parentChatId)"
+        class="re-button parent"
+        data-size="sm"
+        data-variant="ghost"
+        @click="emit('open', turn.parentChatId, turn.parentRunId ?? undefined)"
+      >
+        <CornerLeftUp :size="14" />Delegated by {{ chat.byId.get(turn.parentChatId)?.preview }}
+      </button>
+      <RunBudget v-if="turn.budget" :budget="turn.budget" />
+      <ToolAction
+        v-for="call in turn.calls"
+        :key="call.id"
+        :call="call"
+        :active="active"
+        @open="(id, run) => emit('open', id, run)"
+      />
       <!-- All model markup, including highlighted code, goes through renderMarkdown. -->
       <div v-if="turn.text" class="reply" v-html="html" @click="copyCode"></div>
       <p v-if="active" class="stream" role="status">
         <span aria-hidden="true"></span
-        >{{ turn.status === "pending" ? "Waiting for reply…" : "Responding…" }}
+        >{{
+          turn.activity === "approval"
+            ? "Waiting for your decision…"
+            : turn.activity === "waiting"
+              ? "Waiting…"
+              : turn.activity === "running"
+                ? "Running…"
+                : turn.status === "pending"
+                  ? "Waiting for reply…"
+                  : "Responding…"
+        }}
       </p>
       <p v-else-if="status !== 'completed'" role="status" class="state">
         {{
@@ -260,6 +290,16 @@ article:focus {
   outline: 1px solid var(--accent);
   outline-offset: 6px;
   border-radius: 12px;
+}
+.parent {
+  color: var(--accent);
+  font-size: 12px;
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
 }
 small {
   font-size: 12px;

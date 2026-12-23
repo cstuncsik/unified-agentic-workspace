@@ -1,16 +1,18 @@
-//! Wire protocols end here. Only portable text and cumulative token counts
-//! may reach the engine. A caller can stop a stream by dropping its future.
+//! Wire protocols end here. Only portable text, complete call proposals and
+//! cumulative token counts reach the engine. Drop the future to stop.
 
 use crate::accounts::{Account, Provider};
 use reqwest::{header::HeaderValue, Client, Method, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+mod calls;
 mod models;
-mod sse;
+pub(crate) mod sse;
+use crate::strict_json;
 mod text;
 mod wire;
-pub use models::{pricing, reasoning_options, supports_images};
+pub use models::{max_cost_micros, pricing, reasoning_options, supports_images};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -34,6 +36,32 @@ pub struct Usage {
 pub enum Delta {
     Text(String),
     Usage(Usage),
+    Call(Call),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Tool {
+    pub name: String,
+    pub description: String,
+    pub schema: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Call {
+    pub name: String,
+    pub arguments: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Round {
+    pub text: String,
+    pub pairs: Vec<(Call, String)>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Tools<'a> {
+    pub definitions: &'a [Tool],
+    pub rounds: &'a [Round],
 }
 
 /// Discovery and generation use the same credential binding. A redirect to
@@ -95,16 +123,43 @@ pub fn check_status(response: Response) -> Result<Response, String> {
     Err(format!("HTTP {status}. {message}"))
 }
 
+#[cfg(test)]
 pub async fn stream(
     account: &Account,
     key: Option<&str>,
     model: &str,
     reasoning: Option<&str>,
     messages: &[Message],
+    on_delta: impl FnMut(Delta) -> Result<(), String> + Send,
+) -> Result<(), String> {
+    stream_with_tools(
+        account,
+        key,
+        model,
+        reasoning,
+        messages,
+        Tools::default(),
+        on_delta,
+    )
+    .await
+}
+
+pub async fn stream_with_tools(
+    account: &Account,
+    key: Option<&str>,
+    model: &str,
+    reasoning: Option<&str>,
+    messages: &[Message],
+    tools: Tools<'_>,
     mut on_delta: impl FnMut(Delta) -> Result<(), String> + Send,
 ) -> Result<(), String> {
     let provider = account.provider;
-    let (path, payload) = wire::payload(provider, model, reasoning, messages)?;
+    let (path, mut payload) = wire::payload(provider, model, reasoning, messages)?;
+    wire::add_tools(&mut payload, provider, tools)?;
+    if max_cost_micros(account, model).is_some() {
+        payload["service_tier"] = "default".into();
+        payload["max_output_tokens"] = models::OUTPUT_LIMIT.into();
+    }
     let response = request(account, key, Method::POST, path)?
         .header("accept", "text/event-stream")
         .json(&payload)
@@ -117,6 +172,7 @@ pub async fn stream(
         Provider::Ollama | Provider::LmStudio | Provider::Compatible
     );
     let mut events = sse::EventStream::default();
+    let mut calls = calls::Calls::default();
     let mut visible = text::PublicText::new(key, compatible);
     let mut usage = Usage::default();
     let mut bytes = 0;
@@ -141,7 +197,7 @@ pub async fn stream(
             if compatible && data.trim_ascii() == b"[DONE]" {
                 break 'stream;
             }
-            let value = serde_json::from_slice(&data)
+            let value = strict_json::parse(&data)
                 .map_err(|_| "Invalid event from the provider. Check the API format.")?;
             let event = wire::parse(provider, &value)?;
             if !event.text.is_empty() {
@@ -158,14 +214,21 @@ pub async fn stream(
             if let Some(error) = event.error {
                 return Err(error.into());
             }
+            calls.push(provider, &value)?;
             if event.complete {
                 break 'stream;
             }
         }
     }
-    let tail = visible.finish()?;
+    // Validate the whole batch before emitting even the first proposal. A
+    // later fragment, error or disconnect can invalidate the entire turn.
+    let proposals = calls.finish(key)?;
+    let tail = visible.finish(!proposals.is_empty())?;
     if !tail.is_empty() {
         on_delta(Delta::Text(tail))?;
+    }
+    for proposal in proposals {
+        on_delta(Delta::Call(proposal))?;
     }
     Ok(())
 }

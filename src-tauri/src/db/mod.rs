@@ -17,6 +17,7 @@ const CHAT_MIGRATIONS: &[Migration] = &[
     (4, "history", include_str!("chat/0004_history.sql")),
     (5, "library", include_str!("chat/0005_library.sql")),
     (6, "files", include_str!("chat/0006_files.sql")),
+    (7, "tools", include_str!("chat/0007_tools.sql")),
 ];
 
 pub fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
@@ -185,18 +186,25 @@ mod tests {
 
     #[test]
     fn populated_v03_profile_preserves_selected_path_alternatives_and_provider() {
-        upgrade_populated_profile(false);
+        upgrade_populated_profile(3);
     }
 
     #[test]
     fn populated_v04_profile_upgrades_with_nested_fork_drafts_usage_and_exclusions() {
-        upgrade_populated_profile(true);
+        upgrade_populated_profile(4);
     }
 
-    fn upgrade_populated_profile(with_tree: bool) {
+    #[test]
+    fn populated_v05_profile_preserves_history_library_citations_and_scope_without_grants() {
+        upgrade_populated_profile(6);
+    }
+
+    fn upgrade_populated_profile(schema: usize) {
         use crate::engine::{Engine, Profile};
         use serde_json::{json, to_value};
 
+        let with_tree = schema >= 4;
+        let with_library = schema >= 6;
         let dir = tempdir().unwrap();
         let profile = Profile::isolated(dir.path()).unwrap();
         let path = profile.database();
@@ -259,12 +267,44 @@ mod tests {
                  INSERT INTO conversations(id,updated_at,parent_id,relation,fork_point,title)
                  VALUES ('child','2026-12-22','thread','child',NULL,'Separate'),
                         ('branch','2026-12-23','child','fork','b/assistant','Snapshot');
-                 INSERT INTO fork_turns
-                 SELECT 'branch',0,id,destination,'Selected variant','reply b',status,NULL,
-                        usage,0,0,1 FROM runs WHERE id='b';
                  UPDATE conversations SET draft='Unsent',draft_selection='choice',review_draft=1
                  WHERE id='branch';
                  UPDATE local_profile SET selected_chat='branch',new_draft='Standalone';"#,
+            )
+            .unwrap();
+            if !with_library {
+                db.execute_batch(
+                    "INSERT INTO fork_turns
+                     SELECT 'branch',0,id,destination,'Selected variant','reply b',status,NULL,
+                            usage,0,0,1 FROM runs WHERE id='b';",
+                )
+                .unwrap();
+            }
+        }
+        if with_library {
+            migrate(&mut db, &CHAT_MIGRATIONS[..schema]).unwrap();
+            // Seed the on-disk 0.5 format, not the current import path.
+            db.execute_batch(
+                r#"INSERT INTO projects VALUES ('p','Field guide','Use metric',1,4);
+                   UPDATE conversations SET project_id='p' WHERE id IN ('child','branch');
+                   UPDATE conversations SET temporary=1 WHERE id='child';
+                   UPDATE local_profile SET personal_enabled=1,memory_revision=3;
+                   INSERT INTO memories VALUES ('one',NULL,'Prefer trains','Saved',2),
+                                               ('two','p','Visit Vienna','Saved',1);
+                   INSERT INTO prompts VALUES ('brief','Brief','Draft a guide');
+                   INSERT INTO exclusions VALUES ('branch','memory/one'),('branch','b/assistant');
+                   INSERT INTO file_blobs VALUES (1,CAST('Pier 6' AS BLOB),'a'),
+                                                 (2,CAST('Ferry 07:15' AS BLOB),'b');
+                   INSERT INTO file_sources VALUES
+                     ('chat-copy','note','branch',NULL,'notes.md',6,1,'a','text/markdown','direct','ready',NULL,1),
+                     ('schedule','schedule',NULL,'p','times.txt',11,2,'b','text/plain','search','ready',NULL,2);
+                   INSERT INTO file_refs VALUES ('branch','b','note',1,'notes.md',1);
+                   INSERT INTO file_passages VALUES (1,2,'line 1','Ferry 07:15');
+                   UPDATE runs SET sources='[{"kind":"passage","label":"times.txt · line 1",
+                       "sourceId":"schedule","version":2,"digest":"original"}]' WHERE id='b';
+                   INSERT INTO fork_turns
+                   SELECT 'branch',0,id,destination,'Selected variant','reply b',status,NULL,
+                          usage,0,0,1,sources FROM runs WHERE id='b';"#,
             )
             .unwrap();
         }
@@ -291,7 +331,6 @@ mod tests {
             assert_eq!(list[1]["parentId"], "thread");
             assert_eq!(list[0]["forkPoint"], "b/assistant");
             assert_eq!(list[0]["temporary"], false);
-            assert!(list[0]["projectId"].is_null());
             assert_eq!(summary["expanded"], true);
             assert_eq!(summary["starred"], true);
             let fork = to_value(engine.load_chat("branch").unwrap()).unwrap();
@@ -301,12 +340,59 @@ mod tests {
             );
             assert_eq!(fork["turns"][0]["text"], "reply b");
             assert_eq!(fork["turns"][0]["replyExcluded"], true);
-            assert_eq!(fork["turns"][0]["sources"], json!([]));
             assert_eq!(engine.new_draft().unwrap().text, "Standalone");
             let library = to_value(engine.library(Some("branch"), None).unwrap()).unwrap();
-            assert_eq!(library["personalEnabled"], false);
-            for field in ["projects", "prompts", "memories", "files"] {
-                assert_eq!(library[field], json!([]));
+            if with_library {
+                assert_eq!(list[0]["projectId"], "p");
+                assert_eq!(list[1]["temporary"], true);
+                let temp = to_value(engine.library(Some("child"), None).unwrap()).unwrap();
+                assert_eq!(temp["memories"], json!([]));
+                assert_eq!(library["personalEnabled"], true);
+                assert_eq!(library["project"]["memoryEnabled"], true);
+                assert_eq!(library["project"]["revision"], 4);
+                assert_eq!(library["prompts"][0]["body"], "Draft a guide");
+                assert_eq!(library["memories"][0]["body"], "Prefer trains");
+                assert_eq!(library["files"][1]["version"], 2);
+                let citation = &fork["turns"][0]["sources"][0];
+                assert_eq!(citation, &chat["turns"][0]["sources"][0]);
+                assert_eq!(citation["digest"], "original");
+                assert_eq!(citation["label"], "times.txt · line 1");
+                let input = serde_json::from_value(json!({
+                    "chatId":"branch","head":"b","prompt":"Ferry",
+                    "accountId":"a","revision":7,"model":"first"
+                }))
+                .unwrap();
+                let review = to_value(engine.inspect_chat(&input).unwrap()).unwrap();
+                let content = review["history"].to_string();
+                for kept in ["Use metric", "Visit Vienna", "Ferry 07:15", "Pier 6"] {
+                    assert!(content.contains(kept));
+                }
+                for omitted in ["Prefer trains", "reply b", "Draft a guide"] {
+                    assert!(!content.contains(omitted));
+                }
+                let db = engine.db.lock().unwrap();
+                for table in ["integrations", "permissions", "actions"] {
+                    assert!(!db
+                        .prepare(&format!("SELECT 1 FROM {table}"))
+                        .unwrap()
+                        .exists([])
+                        .unwrap());
+                }
+                assert!(db
+                    .prepare(
+                        "SELECT 1 FROM file_refs
+                         WHERE chat_id='branch' AND run_id='b' AND blob_id=1",
+                    )
+                    .unwrap()
+                    .exists([])
+                    .unwrap());
+            } else {
+                assert!(list[0]["projectId"].is_null());
+                assert_eq!(fork["turns"][0]["sources"], json!([]));
+                assert_eq!(library["personalEnabled"], false);
+                for field in ["projects", "prompts", "memories", "files"] {
+                    assert_eq!(library[field], json!([]));
+                }
             }
         } else {
             assert_eq!(to_value(engine.new_draft().unwrap()).unwrap(), empty_draft);

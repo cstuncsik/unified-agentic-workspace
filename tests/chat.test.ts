@@ -7,7 +7,7 @@ import { emptyLibrary } from "./library";
 import App from "../src/App.vue";
 import { useChatStore } from "../src/stores/chat";
 import { useProvidersStore, type Account } from "../src/stores/providers";
-import type { Chat, Review, Turn, Update, Usage } from "../src/types/chat";
+import type { Chat, Draft, Review, Turn, Update, Usage } from "../src/types/chat";
 import { renderMarkdown } from "../src/utils/markdown";
 
 const account: Account = {
@@ -115,6 +115,9 @@ beforeEach(() => {
   );
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
   };
 });
 afterEach(() => {
@@ -600,4 +603,455 @@ it("updates background activity after a renderer reload without loading or repla
   await vi.advanceTimersByTimeAsync(3_000);
   expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(["list_chats"]);
   expect(store.byId.get("hidden")?.status).toBe("completed");
+});
+
+const limits = { seconds: 90, requests: 8, children: 4, depth: 2, concurrency: 2, spendUsd: null };
+
+it("restores the draft's model and limits after restart without enabling external tools", async () => {
+  const cap = { ...limits, spendUsd: 0.09 };
+  const original = await launch(vi.fn());
+  original.store.draft = "Keep a strict limit";
+  original.store.toolChoice = {
+    projectId: null,
+    search: "Private search destination",
+    options: { limits: cap, delegate: true, mcp: true, searchId: "private-id" },
+  };
+  await flushPromises();
+  const saved = original.ipc.mock.calls.filter(([cmd]) => cmd === "save_draft").pop()![1];
+  const { draft } = saved as unknown as { draft: Draft };
+  expect(draft.selection).not.toMatch(/Private search|private-id|searchId|mcp|delegate/);
+  original.app.unmount();
+  const { store, app, ipc } = await launch((cmd) => (cmd === "prepare_chat" ? review : null), {
+    ...conversation,
+    draft,
+  });
+  expect(store.selected?.account.id).toBe(account.id);
+  expect(store.draft).toBe(draft.text);
+  expect(app.get(".setup").text()).toContain("$0.09 cap");
+  await store.submit();
+  expect(store.pending?.input.tools).toEqual({
+    limits: cap,
+    mcp: false,
+    delegate: false,
+    searchId: null,
+  });
+  expect(ipc).not.toHaveBeenCalledWith("send_chat", expect.anything());
+});
+
+it("turns off tools without dropping limits and confirms explicit removal of a cap", async () => {
+  const { store, app, ipc } = await launch(vi.fn());
+  const cap = { ...limits, spendUsd: 0.08 };
+  store.toolChoice = {
+    projectId: null,
+    search: null,
+    options: { limits: cap, delegate: true, mcp: false, searchId: null },
+  };
+  store.draft = "Keep my cap";
+  await flushPromises();
+  await app.get('[aria-label="Turn off tools and keep limits"]').trigger("click");
+  expect(store.request()?.tools).toEqual({
+    limits: cap,
+    delegate: false,
+    mcp: false,
+    searchId: null,
+  });
+  const remove = () => app.get('[aria-label="Remove limits"]').trigger("click");
+  const confirm = app.get('[data-testid="confirm-dialog"]');
+  await remove();
+  expect(confirm.text()).toContain("$0.08");
+  await confirm.trigger("cancel");
+  expect(store.request()?.tools?.limits).toEqual(cap);
+  await remove();
+  await confirm.get('[data-variant="danger"]').trigger("click");
+  await flushPromises();
+  expect(store.request()?.tools).toBeUndefined();
+  expect(ipc).toHaveBeenLastCalledWith("save_draft", {
+    id: conversation.id,
+    draft: { text: store.draft, review: false, selection: store.selection },
+  });
+});
+
+it("follows delegation links in both directions to the exact historical run", async () => {
+  const next = { ...first, runId: "next", variants: ["next"] };
+  const parent: Chat = {
+    ...conversation,
+    turns: [
+      {
+        ...first,
+        calls: [
+          {
+            id: "call",
+            name: "delegate",
+            label: "Delegate",
+            destination: "Local",
+            scope: "Once",
+            arguments: {},
+            status: "completed",
+            result: "Done",
+            citations: [],
+            childChatId: "child",
+            childRunId: "child-run",
+            canApprove: false,
+            policy: 1,
+          },
+        ],
+      },
+      next,
+    ],
+  };
+  const child: Chat = {
+    ...conversation,
+    id: "child",
+    turns: [
+      {
+        ...first,
+        runId: "child-run",
+        variants: ["child-run"],
+        parentChatId: parent.id,
+        parentRunId: first.runId,
+      },
+      next,
+    ],
+  };
+  const { app, store, ipc } = await launch(vi.fn(), parent);
+  const root = store.recents[0];
+  store.recents = [root, { ...root, id: child.id, activity: "approval", parentId: parent.id }];
+  ipc.mockImplementation((cmd, args) => {
+    if (cmd === "load_chat") return "id" in args && args.id === child.id ? child : parent;
+    if (cmd === "list_chats") return store.recents;
+    if (cmd === "library") return emptyLibrary;
+    return null;
+  });
+  await flushPromises();
+  const link = app.get('[data-testid="open-delegation"]');
+  expect(link.text()).not.toContain("Needs approval");
+  await link.trigger("click");
+  await flushPromises();
+  expect(document.activeElement).toBe(app.get('article[data-run="child-run"]').element);
+  await app.get("article button.parent").trigger("click");
+  await flushPromises();
+  expect(document.activeElement).toBe(app.get('article[data-run="run"]').element);
+  expect(ipc).not.toHaveBeenCalledWith("select_variant", expect.anything());
+});
+
+it("keeps tools off by default, names a local model’s web destination, and sends only after review", async () => {
+  const endpoint = "https://search.example.org/search";
+  const local: Account = {
+    ...account,
+    provider: "ollama",
+    endpoint: "http://127.0.0.1:11434/v1",
+    models: ["qwen"],
+  };
+  const { app, ipc, composer, send, store } = await launch(
+    (cmd, args) => {
+      if (cmd === "list_integrations")
+        return [{ id: "web", kind: "search", name: "Search", server: { endpoint } }];
+      if (cmd === "prepare_chat") {
+        const options = (args.input as { tools: unknown }).tools;
+        return {
+          ...review,
+          provider: local.provider,
+          endpoint: local.endpoint,
+          tools: {
+            options,
+            policy: 5,
+            destinations: [endpoint],
+            definitions: [
+              { name: "web_search", schema: { type: "object" }, description: "<img src='x'>" },
+            ],
+          },
+        };
+      }
+      if (cmd === "send_chat") return conversation;
+    },
+    null,
+    [local],
+  );
+  expect(store.request()?.tools).toBeUndefined();
+  await composer.setValue("Find a route");
+  await app.get('[aria-label="Tools and limits"]').trigger("click");
+  await flushPromises();
+  expect(app.get('[data-testid="use-mcp"]').attributes("disabled")).toBeDefined();
+  await app.get('[data-testid="search-provider"]').setValue("web");
+  await app.get('[data-testid="use-delegation"]').setValue(true);
+  await app.get('[data-testid="limit-seconds"]').setValue("90");
+  expect(app.get('[data-testid="run-tools"]').text()).toContain(endpoint);
+  await app.get("form#tools-options").trigger("submit");
+  expect(app.get(".setup").text()).toContain(endpoint);
+  await send();
+  await flushPromises();
+  const modal = app.get('[data-testid="destination-review"]');
+  expect(modal.text()).toContain(local.endpoint);
+  expect(modal.get('[data-testid="tool-review"]').text()).toContain("web_search");
+  expect(modal.find("img").exists()).toBe(false);
+  await modal.trigger("cancel");
+  expect(ipc).not.toHaveBeenCalledWith("send_chat", expect.anything());
+  expect(store.toolChoice?.options.searchId).toBe("web");
+  await send();
+  await flushPromises();
+  await app.get('dialog [data-variant="brand"]').trigger("click");
+  await flushPromises();
+  expect(ipc).toHaveBeenCalledWith(
+    "send_chat",
+    expect.objectContaining({
+      input: expect.objectContaining({
+        tools: {
+          mcp: false,
+          searchId: "web",
+          delegate: true,
+          limits: expect.objectContaining({ seconds: 90 }),
+        },
+      }),
+    }),
+  );
+  expect(store.toolChoice).toBeUndefined();
+});
+
+it("preserves a required spending limit when starting fresh but disables tools", async () => {
+  const cap = { ...limits, spendUsd: 0.08 };
+  const { store, ipc } = await launch((cmd, args) => {
+    if (cmd === "prepare_chat")
+      return {
+        ...review,
+        tools: {
+          options: (args.input as { tools: unknown }).tools,
+          policy: 6,
+          destinations: [],
+          definitions: [],
+        },
+      };
+    if (cmd === "send_chat") return { ...conversation, id: "fresh" };
+  });
+  store.toolChoice = {
+    projectId: null,
+    search: null,
+    options: { limits: cap, delegate: true, mcp: false, searchId: null },
+  };
+  store.draft = "Keep my cap";
+  await store.submit();
+  await store.approve([], true);
+  expect(ipc).not.toHaveBeenCalledWith("send_chat", expect.anything());
+  expect(store.pending?.input).toEqual(
+    expect.objectContaining({
+      chatId: null,
+      fresh: true,
+      freshFrom: "chat",
+      tools: { limits: cap, delegate: false, mcp: false, searchId: null },
+    }),
+  );
+  await store.approve([], false);
+  expect(ipc).toHaveBeenCalledWith(
+    "send_chat",
+    expect.objectContaining({
+      input: expect.objectContaining({ tools: expect.objectContaining({ limits: cap }) }),
+    }),
+  );
+});
+
+it("blocks reuse of a tool choice after a change of project until rechecked", async () => {
+  const { store, ipc, app } = await launch(vi.fn());
+  store.toolChoice = {
+    projectId: null,
+    search: null,
+    options: { limits, delegate: false, mcp: true, searchId: null },
+  };
+  store.recents = [{ ...store.recents[0], projectId: "alpine" }];
+  store.draft = "Find sources";
+  await store.submit();
+  expect(ipc).not.toHaveBeenCalledWith("prepare_chat", expect.anything());
+  expect(app.get(".setup").text()).toContain("Project changed");
+  await app.get('[aria-label="Turn off tools and keep limits"]').trigger("click");
+  expect(store.canRun).toBe(true);
+});
+
+it("tracks delegates from a live root and ignores a stale checkpoint after completion", async () => {
+  const { store, app, ipc } = await launch(vi.fn());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let finish!: (value: Chat) => void;
+  let resolveCheckpoint!: (value: Chat) => void;
+  const live: Turn = { ...first, activity: "waiting", status: "pending", text: "" };
+  const budget = {
+    limits,
+    children: 1,
+    requests: 2,
+    reservedUsd: 0,
+    depth: 0,
+    deadline: "2026-12-23T18:30:00Z",
+  };
+  const checkpoint: Chat = { ...conversation, turns: [{ ...live, budget }] };
+  ipc.mockImplementation((cmd, args) => {
+    if (cmd === "send_chat") {
+      args.onUpdate.onmessage({ ...conversation, turns: [live] });
+      return new Promise<Chat>((resolve) => {
+        finish = resolve;
+      });
+    }
+    if (cmd === "list_chats")
+      return [
+        { id: "chat", status: "pending", activity: "waiting", expanded: true },
+        {
+          id: "child",
+          parentId: "chat",
+          status: "pending",
+          activity: "approval",
+          preview: "Inspect",
+        },
+      ];
+    if (cmd === "load_chat")
+      return new Promise<Chat>((resolve) => {
+        resolveCheckpoint = resolve;
+      });
+    return null;
+  });
+  store.toolChoice = {
+    projectId: null,
+    search: null,
+    options: { limits, delegate: true, mcp: false, searchId: null },
+  };
+  store.draft = "Research";
+  await store.submit();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(app.find('[data-status="approval"]').exists()).toBe(true);
+  expect(ipc).toHaveBeenCalledWith("load_chat", { id: "chat" });
+  store.draft = "Next";
+  finish({ ...conversation, turns: [{ ...first, budget, status: "completed" }] });
+  await flushPromises();
+  resolveCheckpoint(checkpoint);
+  await flushPromises();
+  expect(app.get('[data-testid="run-budget"]').text()).toContain("2 / 8 requests");
+  expect(store.active).toBeNull();
+  expect(store.draft).toBe("Next");
+  expect(store.current?.turns[0].text).toBe(first.text);
+});
+
+it.each(["reply", "rejection"])(
+  "ignores late partials and a delayed %s after a terminal tool checkpoint",
+  async (outcome) => {
+    const { store, ipc } = await launch(vi.fn());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const final: Chat = { ...conversation, turns: [{ ...first, status: "completed" }] };
+    const sends: {
+      channel: Channel<Update>;
+      finish: (result: Chat) => void;
+      reject: () => void;
+    }[] = [];
+    ipc.mockImplementation((cmd, args) => {
+      if (cmd === "list_chats") return [];
+      if (cmd === "load_chat") return final;
+      if (cmd === "send_chat") {
+        const turn: Turn = sends.length
+          ? { ...first, runId: "second", variants: ["second"], status: "pending" }
+          : { ...first, activity: "waiting", status: "pending" };
+        return new Promise<Chat>((finish, reject) => {
+          sends.push({ channel: args.onUpdate, finish, reject });
+          args.onUpdate.onmessage({ ...conversation, turns: [turn] });
+        });
+      }
+      return null;
+    });
+    store.toolChoice = {
+      projectId: null,
+      search: null,
+      options: { limits, delegate: true, mcp: false, searchId: null },
+    };
+    store.draft = "First";
+    await store.submit();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(store.canRun).toBe(true);
+    sends[0].channel.onmessage({ runId: first.runId, text: "Late partial" });
+    expect(store.current?.turns).toEqual(final.turns);
+    store.draft = "Second";
+    await store.submit();
+    if (outcome === "reply") sends[0].finish(final);
+    else sends[0].reject();
+    await flushPromises();
+    sends[1].channel.onmessage({ runId: "second", text: "New partial" });
+    expect(store.active).toBe("second");
+    expect(store.current?.turns[0].text).toBe("New partial");
+    expect(store.error).toBe("");
+    expect(ipc.mock.calls.filter(([cmd]) => cmd === "load_chat")).toHaveLength(2);
+    sends[1].finish({ ...conversation, turns: [{ ...first, runId: "second" }] });
+    await flushPromises();
+    expect(store.active).toBeNull();
+  },
+);
+
+it("refreshes a collapsed branch even when the root gets frequent approval checkpoints", async () => {
+  const { store, ipc, app } = await launch(vi.fn());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const turn: Turn = { ...first, activity: "waiting", status: "streaming" };
+  const root = { id: "chat", status: "streaming", activity: "waiting", expanded: false };
+  let snapshots = 0;
+  const finish: { run?: (result: Chat) => void } = {};
+  ipc.mockImplementation((cmd, args) => {
+    if (cmd === "send_chat") {
+      args.onUpdate.onmessage({ ...conversation, turns: [turn] });
+      return new Promise<Chat>((resolve) => {
+        finish.run = resolve;
+      });
+    }
+    if (cmd === "load_chat") {
+      snapshots++;
+      if (snapshots === 2) throw "Transient read error";
+      return { ...conversation, turns: [{ ...turn, text: "Checkpoint " + snapshots }] };
+    }
+    if (cmd === "list_chats")
+      return snapshots < 2
+        ? [root]
+        : [root, { id: "child", parentId: root.id, status: "pending", activity: "approval" }];
+    return null;
+  });
+  store.toolChoice = {
+    projectId: null,
+    search: null,
+    options: { limits, delegate: true, mcp: false, searchId: null },
+  };
+  store.draft = "Research";
+  await store.submit();
+  await vi.advanceTimersByTimeAsync(650);
+  expect(app.find('[aria-label="Stop response"]').exists()).toBe(true);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(store.current?.turns[0].text).toBe("Checkpoint 4");
+  expect(store.error).toBe("");
+  expect(store.recents).toHaveLength(2);
+  expect(app.get('[data-testid="chat-activity"]').attributes("data-status")).toBe("approval");
+  finish.run!(conversation);
+  await flushPromises();
+});
+
+it("moves a required cap with the scratch draft when adding an attachment", async () => {
+  const { store, ipc } = await launch(vi.fn(), null, [account]);
+  const cap = { ...limits, spendUsd: 0.09 };
+  store.toolChoice = {
+    projectId: null,
+    search: null,
+    options: { limits: cap, delegate: false, mcp: false, searchId: null },
+  };
+  ipc.mockImplementation((cmd) => {
+    if (cmd === "create_chat") return conversation.id;
+    if (cmd === "load_chat") return conversation;
+    if (cmd === "list_chats") return [];
+    if (cmd === "library") return emptyLibrary;
+    if (cmd === "new_draft") return emptyDraft;
+    return null;
+  });
+  await store.create(null, false, true);
+  expect(store.toolChoice?.options.limits).toEqual(cap);
+  await store.open();
+  expect(store.toolChoice).toBeUndefined();
+});
+
+it("keeps the cap but requires a fresh choice after a search provider is edited", async () => {
+  const { store, app, ipc } = await launch(vi.fn());
+  const options = { limits, delegate: false, mcp: false, searchId: "index" };
+  store.toolChoice = { projectId: null, search: "https://old.example.org/search", options };
+  store.draft = "Find sources";
+  store.invalidateTools({ id: "different", kind: "search" });
+  expect(store.canRun).toBe(true);
+  store.invalidateTools({ id: "index", kind: "search" });
+  await store.submit();
+  expect(ipc).not.toHaveBeenCalledWith("prepare_chat", expect.anything());
+  expect(store.toolChoice.options).toEqual(options);
+  expect(app.get(".setup").text()).toContain("Connections changed");
+  expect(app.get(".setup").text()).not.toContain("old.example.org");
 });

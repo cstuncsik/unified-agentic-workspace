@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onUnmounted } from "vue";
-import { Brain, FileText, MessageCircle, NotebookTabs, Settings2 } from "@lucide/vue";
+import { Brain, FileText, MessageCircle, NotebookTabs, Settings2, Wrench } from "@lucide/vue";
 import type { ContextPart, Review } from "../types/chat";
+import { toolJson } from "../utils/tools";
 import { budget, byteSize } from "../utils/context";
 
 const props = defineProps<{ review: Review; editable?: boolean }>();
 const excluded = defineModel<string[]>("excluded", { default: () => [] });
 const size = computed(() => budget(props.review, excluded.value));
 const icons = {
+  tool: Wrench,
   instructions: Settings2,
   history: MessageCircle,
   memory: Brain,
@@ -71,6 +73,33 @@ function toggle(id: string) {
       <p v-if="review.prompt" v-scrollable class="content">{{ review.prompt }}</p>
       <p v-else>Write a message to find related passages.</p>
     </div>
+    <div v-if="review.tools" data-testid="tool-review">
+      <h3>
+        Tools and limits <span>Policy {{ review.tools.policy }}</span>
+      </h3>
+      <p v-for="item in review.tools.destinations" :key="item">{{ item }}</p>
+      <p>
+        {{ review.tools.options.limits.seconds }}s ·
+        {{ review.tools.options.limits.requests }} requests ·
+        {{ review.tools.options.limits.concurrency }} at once<template
+          v-if="review.tools.options.delegate"
+        >
+          · {{ review.tools.options.limits.children }} children ·
+          {{ review.tools.options.limits.depth }} levels</template
+        >
+        ·
+        {{
+          review.tools.options.limits.spendUsd == null
+            ? "No spending cap"
+            : "$" + review.tools.options.limits.spendUsd + " cap"
+        }}
+      </p>
+      <details v-if="review.tools.definitions.length">
+        <summary>{{ review.tools.definitions.length }} tool definitions sent to the model</summary>
+        <pre class="content" v-scrollable>{{ toolJson(review.tools.definitions) }}</pre>
+      </details>
+      <p v-if="editable">A new chat keeps the limits and turns off tools.</p>
+    </div>
     <template v-if="review.history.length">
       <h3>
         {{ editable ? "Include in request" : "Context to send" }}
@@ -102,9 +131,10 @@ function toggle(id: string) {
         />
         <component v-else :is="icons[item.kind]" :size="15" />
         <div class="body">
-          <strong v-if="item.kind === 'history' || item.kind === 'instructions'">{{
-            item.label
-          }}</strong>
+          <strong
+            v-if="item.kind === 'history' || item.kind === 'instructions' || item.kind === 'tool'"
+            >{{ item.label }}</strong
+          >
           <small v-else>{{ metadata(item) }}</small>
           <p v-if="item.content" v-scrollable class="content">{{ item.content }}</p>
           <img v-if="item.image" :src="item.image" :alt="item.label" />
@@ -124,6 +154,24 @@ function toggle(id: string) {
 </template>
 
 <style scoped>
+[data-testid="tool-review"] {
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--re-color-border);
+}
+summary {
+  font-size: 13px;
+  color: var(--accent);
+  cursor: pointer;
+  margin-top: 6px;
+}
+pre.content {
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  margin: 6px 0;
+}
 .budget {
   font-size: 12px;
   margin-bottom: 10px;

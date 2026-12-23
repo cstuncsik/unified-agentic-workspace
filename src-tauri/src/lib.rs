@@ -4,11 +4,14 @@ mod chat;
 mod commands;
 mod db;
 pub mod engine;
+mod mcp;
 #[cfg(test)]
 #[allow(dead_code)]
 mod models;
 mod providers;
+mod schema;
 mod services;
+mod strict_json;
 mod util;
 
 use engine::{Engine, Profile};
@@ -22,6 +25,14 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::tools::list_integrations,
+            commands::tools::save_integration,
+            commands::tools::test_integration,
+            commands::tools::stop_integration_test,
+            commands::tools::remove_integration,
+            commands::tools::set_permission,
+            commands::tools::decide_tool,
+            commands::tools::open_source,
             commands::accounts::list_accounts,
             commands::accounts::save_account,
             commands::accounts::remove_account,
@@ -56,6 +67,11 @@ pub fn run() {
             commands::config::get_config_for_edit,
             commands::config::save_config,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running UAW");
+        .build(tauri::generate_context!())
+        .expect("error while building UAW")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<Engine>().active.shutdown();
+            }
+        });
 }

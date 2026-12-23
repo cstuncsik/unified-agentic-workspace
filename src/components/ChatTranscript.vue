@@ -14,6 +14,7 @@ import type { Chat } from "../types/chat";
 import ChatTurn from "./ChatTurn.vue";
 
 const props = defineProps<{ conversation: Chat; match?: string }>();
+const emit = defineEmits<{ open: [id: string, runId?: string] }>();
 const chat = useChatStore();
 const library = useLibraryStore();
 const viewport = ref<HTMLElement>();
@@ -105,7 +106,7 @@ watch(
           </template>
         </div>
         <template v-for="(turn, index) in conversation.turns" :key="turn.variants[0]">
-          <ChatTurn :turn="turn" />
+          <ChatTurn :turn="turn" @open="(id, run) => emit('open', id, run)" />
           <div v-if="turn.inherited && !conversation.turns[index + 1]?.inherited" class="fork">
             <GitFork :size="15" /> Forked here · Saved history above
           </div>

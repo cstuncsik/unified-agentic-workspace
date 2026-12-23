@@ -16,12 +16,13 @@ fn decode<T: DeserializeOwned>(row: &Row, col: &str) -> Result<T> {
 pub fn list(db: &Connection) -> Result<Vec<Summary>> {
     let mut q = db.prepare(
         "SELECT c.id,c.title,c.project_id,c.temporary,c.parent_id,c.relation,c.fork_point,c.starred,c.archived,c.expanded,
-                r.status,p.selected_chat IS c.id AS selected
+                r.status,r.activity,p.selected_chat IS c.id AS selected
          FROM conversations c CROSS JOIN local_profile p LEFT JOIN runs r ON c.head=r.id
          ORDER BY c.updated_at DESC, c.rowid DESC",
     )?;
     let rows = q.query_map([], |row| {
         Ok(Summary {
+            activity: row.get("activity")?,
             id: row.get("id")?,
             preview: row.get("title")?,
             project_id: row.get("project_id")?,
@@ -64,13 +65,15 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
          )
          SELECT f.source_run AS id,f.status,f.destination,f.usage,f.error,f.prompt,f.reply,
                 json_array(f.source_run) AS variants,1 AS inherited,
-                f.prompt_only,f.prompt_excluded,f.reply_excluded,f.sources,f.position AS pos
+                f.prompt_only,f.prompt_excluded,f.reply_excluded,f.sources,f.position AS pos,
+                f.calls,NULL AS activity,NULL AS parent_run_id,NULL AS parent_chat_id,NULL AS budget
          FROM fork_turns f WHERE f.conversation_id=?1
          UNION ALL
          SELECT r.id,r.status,r.destination,r.usage,r.error,p.body,coalesce(a.body,r.checkpoint),
                 (SELECT json_group_array(v.id ORDER BY v.rowid) FROM runs v
                   WHERE v.conversation_id=?1 AND v.parent IS r.parent),
-                0,0,0,0,r.sources,-path.depth
+                0,0,0,0,r.sources,-path.depth,
+                NULL,r.activity,r.parent_run_id,(SELECT conversation_id FROM runs WHERE id=r.parent_run_id),r.budget
          FROM path JOIN runs r USING(id)
          JOIN message_parts p ON p.run_id=r.id AND p.role='user' AND p.position=0
          LEFT JOIN message_parts a ON a.run_id=r.id AND a.role='assistant' AND a.position=0
@@ -79,6 +82,19 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
     let mut turns = q
         .query_map([id], |row| {
             Ok(Turn {
+                calls: if row.get::<_, bool>("inherited")? {
+                    decode(row, "calls")?
+                } else {
+                    super::tools::actions(db, &row.get::<_, String>("id")?)?
+                },
+                activity: row.get("activity")?,
+                parent_run_id: row.get("parent_run_id")?,
+                parent_chat_id: row.get("parent_chat_id")?,
+                budget: if row.get::<_, Option<String>>("budget")?.is_some() {
+                    Some(decode(row, "budget")?)
+                } else {
+                    None
+                },
                 run_id: row.get("id")?,
                 sources: decode(row, "sources")?,
                 prompt: row.get("prompt")?,
@@ -159,7 +175,7 @@ pub fn manifest(db: &Connection, run: &str) -> Result<Vec<String>> {
     })
 }
 
-fn event(db: &Connection, run: &str, status: &str) -> Result<()> {
+pub(super) fn event(db: &Connection, run: &str, status: &str) -> Result<()> {
     db.execute(
         "INSERT INTO run_events SELECT ?1,count(*),?2,?3 FROM run_events WHERE run_id=?1",
         params![run, status, now_rfc3339()],
@@ -167,7 +183,7 @@ fn event(db: &Connection, run: &str, status: &str) -> Result<()> {
     Ok(())
 }
 
-fn part(db: &Connection, run: &str, role: &str, body: &str) -> Result<()> {
+pub(super) fn part(db: &Connection, run: &str, role: &str, body: &str) -> Result<()> {
     db.execute(
         "INSERT INTO message_parts(id,run_id,role,body) VALUES(?1,?2,?3,?4)",
         params![format!("{run}/{role}"), run, role, body],
@@ -232,6 +248,12 @@ pub fn begin(db: &mut Connection, pending: Pending) -> Result<Chat> {
             json(&plan.sources())?,
         ],
     )?;
+    if let Some(tools) = &plan.review.tools {
+        tx.execute(
+            "UPDATE runs SET tools=?2,activity='waiting' WHERE id=?1",
+            params![run, json(tools)?],
+        )?;
+    }
     files::record(&tx, run, &plan.file_ids())?;
     for id in &plan.exclusions {
         tx.execute(
@@ -272,11 +294,12 @@ pub fn seal(
 ) -> Result<()> {
     let tx = db.transaction()?;
     let active = tx.execute(
-        "UPDATE runs SET status=?2,checkpoint='',error=?3,usage=?4
+        "UPDATE runs SET status=?2,activity=NULL,checkpoint='',error=?3,usage=?4
          WHERE id=?1 AND status IN ('pending','streaming')",
         params![run, status, error, json(usage)?],
     )?;
     if active == 1 {
+        super::tools::interrupt(&tx, run)?;
         part(&tx, run, "assistant", text)?;
         event(&tx, run, status)?;
     }

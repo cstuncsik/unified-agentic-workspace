@@ -4,14 +4,14 @@
 const MAX_EVENT_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
-pub(super) struct EventStream {
+pub(crate) struct EventStream {
     line: Vec<u8>,
     data: Vec<u8>,
     after_cr: bool,
 }
 
 impl EventStream {
-    pub(super) fn push(&mut self, byte: u8) -> Result<Option<Vec<u8>>, String> {
+    pub(crate) fn push(&mut self, byte: u8) -> Result<Option<Vec<u8>>, String> {
         let crlf = self.after_cr && byte == b'\n';
         self.after_cr = byte == b'\r';
         if crlf {

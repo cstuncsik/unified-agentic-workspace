@@ -9,6 +9,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
   }
   switch (method) {
+    case "server/discover":
+      console.log(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: "Method not found" },
+        }),
+      );
+      break;
     case "initialize":
       reply({
         protocolVersion: "2025-06-18",
