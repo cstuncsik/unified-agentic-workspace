@@ -1,10 +1,18 @@
 # UAW · Unified Agentic Workspace
 
-**0.2 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_2.md)
+**0.3 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_3.md)
 
-UAW opens directly to an empty conversation. Type a local draft, try a prompt starter, or open Chat details to see the word count and shortcuts. Closing the window clears the draft. Provider connections, sending and saved messages start in 0.3. Search, projects, artifacts and automations are reserved for later milestones.
+UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, LM Studio and custom OpenAI-compatible servers. Open the app without a provider key, repository, Git, Node or agent CLI. Type a draft locally or resume a saved chat from Recents.
 
-The installed shell needs no provider key, repository, Git, Node or agent CLI. Settings lets you change appearance and configure Claude Code, Codex, Gemini and terminal font size without launching anything.
+## Start a chat
+
+1. Choose **Connect a provider** or open **Settings → Providers**. Give the account a name. Check the API base URL, including the version path (usually `/v1`). Use HTTPS for public endpoints. HTTP on a local network is unencrypted. A local server may forward requests elsewhere.
+2. Enter a key for Anthropic or OpenAI. Other servers can use a key or run without one. Save the account, then choose **Test & refresh models**. This reads the model catalog without generating a reply. If discovery is unavailable, edit the account and enter model IDs manually.
+3. Pick the model and account in the composer. Reasoning options appear for supported models. Send with Enter or add a line with Shift+Enter. **Stop response** preserves partial text. Closing a window discards unsent drafts. Reopening a saved conversation never resends a request.
+4. Switch destinations in the same conversation. Review the endpoint, new prompt and earlier messages. Uncheck any messages to leave them out of this continuation, send only the prompt in a new chat, or cancel. Excluded messages remain visible locally. The app checks again after account edits, including key rotation.
+5. Edit a prompt, retry an interrupted reply or regenerate a completed reply to create a variant. The arrows beside the response reopen older variants and their continuations. Each attempt retains its original account and model, even after account removal. Sending again may incur a charge.
+
+Expand a reply’s token count for the input, output and dated cost estimate. Chat details totals all attempts. Unknown prices stay unavailable. See [verification and limitations](docs/v1/VERIFICATION_0_3.md) for the estimation method and request limits.
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
@@ -18,6 +26,8 @@ The installed shell needs no provider key, repository, Git, Node or agent CLI. S
 ## Local data
 
 UAW creates `v1/` under the OS app-data directory for `io.n8n.uaw`. The shell starts fresh and leaves 0.1 data in place. The [engine](src-tauri/src/engine.rs) resolves `chat.sqlite`, `config.json`, attachments, transcripts and worktrees there. The [chat migrations](src-tauri/src/db/chat/) have their own history. Credentials have a separate `io.n8n.uaw.v1` service name. No keychain access is needed to start the shell.
+
+Chats and partial output are stored locally as readable text in SQLite. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing an endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
 
 Appearance applies immediately. **Save changes** writes executable paths, one argument per line and terminal font size. Saving preserves hand-edited `terminal.theme` colors and unknown fields. The old configuration remains separate.
 

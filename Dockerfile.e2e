@@ -40,7 +40,8 @@ COPY . .
 RUN pnpm e2e:build
 
 # Headless WebKit needs these or it hangs on launch under Xvfb.
-ENV WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+ENV UAW_XVFB_CAPTURE=1 \
+    WEBKIT_DISABLE_COMPOSITING_MODE=1 \
     WEBKIT_DISABLE_DMABUF_RENDERER=1
 
 # run-e2e.sh starts Xvfb itself (xvfb-run deadlocks with wdio's forked workers).

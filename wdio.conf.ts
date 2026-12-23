@@ -28,7 +28,8 @@ export const config: WebdriverIO.Config = {
       "tauri:options": { application },
     } as unknown as WebdriverIO.Capabilities,
   ],
-  logLevel: "info",
+  // Avoid logging message and dummy key values from WebDriver commands.
+  logLevel: "warn",
   framework: "mocha",
   reporters: ["spec"],
   mochaOpts: {
@@ -77,6 +78,21 @@ export const config: WebdriverIO.Config = {
       UAW_TRANSCRIPTS_DIR: path.join(base, "transcripts"),
       UAW_KEYSTORE_DIR: path.join(base, "keystore"),
     };
+
+    if (!windows && specs.some((file) => file.endsWith("chat.e2e.ts"))) {
+      // Simulate available, logged-in CLIs. Even a version/login probe or
+      // fallback after a rejected API key is a regression for ordinary chat.
+      const bin = path.join(sessionDir, "bin");
+      fs.mkdirSync(bin);
+      for (const name of ["claude", "codex", "gemini"]) {
+        fs.writeFileSync(
+          path.join(bin, name),
+          '#!/bin/sh\necho invoked >> "$UAW_TEST_DATA_DIR/cli-ran"\necho "Logged in"\n',
+          { mode: 0o700 },
+        );
+      }
+      env.PATH = bin + path.delimiter + env.PATH;
+    }
 
     if (windows) {
       Object.assign(env, {

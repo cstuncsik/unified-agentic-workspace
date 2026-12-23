@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { X } from "@lucide/vue";
+import { Cable, SlidersHorizontal, X } from "@lucide/vue";
 import { useAppConfigStore } from "../stores/appConfig";
 import { useConfirm } from "../composables/useConfirm";
 import type { EditConfig } from "../types/appConfig";
 import ThemeToggle from "./ThemeToggle.vue";
+import ProvidersView from "./ProvidersView.vue";
 
+const props = defineProps<{ providers?: boolean }>();
+const showProviders = ref(props.providers);
+const providersView = ref<InstanceType<typeof ProvidersView>>();
 const emit = defineEmits<{ close: [] }>();
 const appConfig = useAppConfigStore();
 const { confirm } = useConfirm();
@@ -47,8 +51,13 @@ onMounted(async () => {
   }
 });
 
+async function showGeneral() {
+  if (!providersView.value || (await providersView.value.canLeave())) showProviders.value = false;
+}
+
 async function close() {
   if (submitting.value) return;
+  if (providersView.value && !(await providersView.value.canLeave())) return;
   if (
     dirty.value &&
     !(await confirm(
@@ -108,7 +117,29 @@ async function save() {
         <X :size="18" />
       </button>
     </header>
-    <div class="re-dialog__body">
+    <nav aria-label="Settings sections">
+      <button
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="!showProviders"
+        @click="showGeneral"
+      >
+        <SlidersHorizontal :size="16" /> General
+      </button>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="showProviders"
+        data-testid="providers-tab"
+        @click="showProviders = true"
+      >
+        <Cable :size="16" /> Providers
+      </button>
+    </nav>
+    <div v-if="showProviders" class="re-dialog__body">
+      <ProvidersView ref="providersView" />
+    </div>
+    <div v-else class="re-dialog__body">
       <ThemeToggle />
       <form v-if="initial" id="config" @submit.prevent="save" @input="saved = false">
         <div class="terminal">
@@ -160,7 +191,7 @@ async function save() {
       </form>
       <p v-else-if="!error" role="status">Loading settings…</p>
     </div>
-    <footer class="re-dialog__footer">
+    <footer v-if="!showProviders" class="re-dialog__footer">
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-else role="status">
         {{ saved ? "Settings saved." : "Appearance changes apply immediately." }}
@@ -197,6 +228,20 @@ h2 {
   font-size: 19px;
   font-weight: 620;
   letter-spacing: -0.035em;
+}
+nav {
+  flex: none;
+  padding: 14px 24px 0;
+  display: flex;
+  gap: 6px;
+}
+nav button {
+  color: var(--re-color-text-muted);
+  padding-inline: 14px;
+}
+nav button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--active);
 }
 .re-dialog__body {
   padding: 20px 24px 25px;

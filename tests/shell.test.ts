@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", jsdom.window.localStorage);
   localStorage.clear();
   applyTheme("dark");
+  mockIPC(() => []);
 });
 
 afterEach(() => {
@@ -44,8 +45,8 @@ async function key(key: string, modifiers: KeyboardEventInit = { ctrlKey: true }
   await flushPromises();
 }
 
-it("keeps startup, editing, Enter and pane changes local to the window", async () => {
-  const ipc = vi.fn();
+it("only reads local metadata on startup and ignores send until setup", async () => {
+  const ipc = vi.fn((_cmd: string) => []);
   mockIPC(ipc);
   const app = launch();
   const composer = app.get("textarea");
@@ -64,7 +65,7 @@ it("keeps startup, editing, Enter and pane changes local to the window", async (
   expect(app.find("#sidebar").exists()).toBe(false);
   expect((composer.element as HTMLTextAreaElement).value).toBe("First line\nsecond line");
   expect(app.get('[aria-label="Send message"]').attributes("disabled")).toBeDefined();
-  expect(ipc).not.toHaveBeenCalled();
+  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(["list_chats", "list_accounts"]);
   expect(Object.keys(localStorage)).toEqual(["uaw.v1.theme"]);
 });
 
@@ -131,12 +132,14 @@ const config = {
 };
 
 it("loads Settings on demand, blocks overlapping shortcuts and saves structured edits", async () => {
-  const ipc = vi.fn(async (cmd: string) =>
-    cmd === "get_config_for_edit" ? config : { fontSize: 18, theme: {} },
-  );
+  const ipc = vi.fn(async (cmd: string) => {
+    if (cmd.startsWith("list_")) return [];
+    return cmd === "get_config_for_edit" ? config : { fontSize: 18, theme: {} };
+  });
   mockIPC(ipc);
   const app = launch();
-  expect(ipc).not.toHaveBeenCalled();
+  expect(ipc.mock.calls.map(([cmd]) => cmd)).not.toContain("get_config_for_edit");
+  ipc.mockClear();
   await key(",");
   await key("b");
   expect(app.find("#sidebar").exists()).toBe(true);
@@ -153,6 +156,7 @@ it("loads Settings on demand, blocks overlapping shortcuts and saves structured 
 
 it("retains edits on failed save and guards against closing a dirty dialog", async () => {
   mockIPC(async (cmd) => {
+    if (cmd.startsWith("list_")) return [];
     if (cmd === "save_config") throw "Could not write config";
     return config;
   });
@@ -170,7 +174,8 @@ it("retains edits on failed save and guards against closing a dirty dialog", asy
 });
 
 it("keeps appearance usable without offering a destructive save when config loading fails", async () => {
-  mockIPC(async () => {
+  mockIPC(async (cmd) => {
+    if (cmd.startsWith("list_")) return [];
     throw new Error("unavailable");
   });
   const app = launch();

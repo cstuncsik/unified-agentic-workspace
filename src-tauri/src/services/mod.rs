@@ -4,7 +4,7 @@
 pub mod config;
 pub mod keystore;
 
-// Only the regression suites need the legacy services in 0.2.
+// Only the regression suites need the legacy services in 0.3.
 #[cfg(test)]
 pub mod agent;
 #[cfg(test)]
