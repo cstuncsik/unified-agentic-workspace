@@ -1,0 +1,81 @@
+e2e/tools.ts
+  s_65f4917ba37bd6::t_00398da8b659de 1-205
+src-tauri/Cargo.toml
+  s_65f4917ba37bd6::t_0b4ad315726cf8 3,29-34,52,60-64
+src-tauri/src/chat/history.rs
+  s_65f4917ba37bd6::t_9b4d206d204a69 187,227-228,245
+src-tauri/src/chat/tests/delegation.rs
+  s_65f4917ba37bd6::t_1bfa36acc4c2a2 1-277
+src-tauri/src/chat/tests/permissions.rs
+  s_65f4917ba37bd6::t_f4d9ce6d04b5ec 1-617
+src-tauri/src/chat/tools/actions.rs
+  s_65f4917ba37bd6::t_78b13b6e87cd79 1-366
+src-tauri/src/chat/tools/config.rs
+  s_65f4917ba37bd6::t_dc4d5802486f13 1-449
+src-tauri/src/chat/tools/delegation.rs
+  s_65f4917ba37bd6::t_8fe8f4d755979e 1-299
+src-tauri/src/chat/tools/limits.rs
+  s_65f4917ba37bd6::t_01b95ec531942c 1-362
+src-tauri/src/chat/tools/mod.rs
+  s_65f4917ba37bd6::t_c798f813a5bdaf 1-243
+src-tauri/src/chat/tools/run.rs
+  s_65f4917ba37bd6::t_6faec79a9c13ad 1-265
+src-tauri/src/db/mod.rs
+  s_65f4917ba37bd6::t_61d180a3c2f723 20,189,194,197-202,206-207,275-309,345-395
+src-tauri/src/lib.rs
+  s_65f4917ba37bd6::t_1a7a2b020cd9b4 7,12,14,28-35,70-76
+src-tauri/src/mcp/http.rs
+  s_65f4917ba37bd6::t_45ca2c9fc46fe1 1-260
+src-tauri/src/mcp/mod.rs
+  s_65f4917ba37bd6::t_762c1f47e111ff 1-463
+src-tauri/src/mcp/tests.rs
+  s_65f4917ba37bd6::t_6ea92c7551e7fc 1-441
+src-tauri/src/providers/tests.rs
+  s_65f4917ba37bd6::t_4d30312803d918 1-2
+src-tauri/src/schema.rs
+  s_65f4917ba37bd6::t_40b36986a9d857 1-68
+src-tauri/src/strict_json.rs
+  s_65f4917ba37bd6::t_b2eb068bb806f2 1-79
+src/App.vue
+  s_a687e880d1aba3::t_b085d25f254125 24,84,86,251-262,303,307-312
+src/api/tools.ts
+  s_65f4917ba37bd6::t_e3b0d092f0dea4 1-29
+src/components/ChatComposer.vue
+  s_a687e880d1aba3::t_761988bd30329b 17,22,24,35-71,216-235,277-287,352-362,550-570
+src/components/ContextInspector.vue
+  s_65f4917ba37bd6::t_224e03d237926c 29-30
+src/components/tools/PermissionRow.vue
+  s_65f4917ba37bd6::t_963aa43ce6f833 1-225
+src/components/tools/ToolAction.vue
+  s_a687e880d1aba3::t_52afccb24bfeb0 1-456
+src/components/tools/ToolsView.vue
+  s_65f4917ba37bd6::t_fff34ae9ef3fe7 1-450
+src/stores/chatSession.ts
+  s_a687e880d1aba3::t_3febbde4bd0a26 3,6-26,33,64-72
+tests/tools.test.ts
+  s_65f4917ba37bd6::t_bf288fa2148c5e 1-304
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0b14882ecd2a11ec091296fdbb9b7d3cf472d811",
+  "prompts": {},
+  "sessions": {
+    "s_65f4917ba37bd6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "10ba74b2-8430-4b2d-925b-fda3aaf9d118",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    },
+    "s_a687e880d1aba3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c4d3a899-adbc-46d9-ae4b-7592ce440748",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
