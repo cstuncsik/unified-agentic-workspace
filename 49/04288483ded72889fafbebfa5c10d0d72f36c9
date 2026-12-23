@@ -1,0 +1,32 @@
+.github/workflows/keystore.yml
+  h_185149a9116e02 7-9,64-73
+docs/v1/VERIFICATION_0_7.md
+  h_185149a9116e02 11,14,54,62
+src-tauri/src/agents/mod.rs
+  h_185149a9116e02 19,132,147-148,155-159,226,430,435
+src-tauri/src/agents/tests.rs
+  h_185149a9116e02 50-76,160
+src-tauri/src/chat/tests/coding.rs
+  h_185149a9116e02 219-245
+src-tauri/src/chat/tools/native/commit.rs
+  h_185149a9116e02 201-219
+src-tauri/src/chat/tools/native/files.rs
+  h_185149a9116e02 4-5,54-56,58-59,63,65-138,141-181,184-229,231-249,251,253-306,308-318,321,326,335,351-353,386-402,410-420,422-448,451-599
+src-tauri/src/checkouts/git.rs
+  h_185149a9116e02 209-251,254-256,261-266,291,295,426-428
+src-tauri/src/checkouts/mod.rs
+  h_185149a9116e02 7
+src-tauri/src/checkouts/tests.rs
+  h_185149a9116e02 63-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4904288483ded72889fafbebfa5c10d0d72f36c9",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
