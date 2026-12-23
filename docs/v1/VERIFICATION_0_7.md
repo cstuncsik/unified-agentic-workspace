@@ -15,6 +15,8 @@ A second offline run of the 323 library tests also passed on Linux arm64. Docker
 
 The first full run caught a missing PATH in the legacy PTY tests, a briefly inherited lock after a concurrent fork, and a WebDriver click on an inactive row’s hidden menu. Explicitly setting the PTY search path, unlocking probe and recovery handles on every return, and focusing the menu button before clicking fixed these. A separate desktop check caught a compressed pull request panel. The narrow test measures the rendered panel width.
 
+The [first completed Linux CI desktop run](https://github.com/cstuncsik/unified-agentic-workspace/actions/runs/51439359585) passed the new coding, terminal and GitHub cases but timed out in the existing chat recovery case. New-chat tests now wait for the new session to become current and its model control to be enabled. The recovery case checks the selected model before sending. The [Windows run](https://github.com/cstuncsik/unified-agentic-workspace/actions/runs/51439359786) passed the real keychain round trip, Job Object cleanup, and native file creation, replacement and cancellation tests.
+
 ## Repeat the demo
 
 Run `pnpm e2e:docker`. The driver uses a disposable profile and webview per spec. The [coding spec](../../e2e/specs/coding.e2e.ts) uses a [loopback model](../../e2e/tools.ts), a local repository, a synthetic identity and a [one-shot executable](../../scripts/feasibility/agent-fixture.sh). The [terminal](../../e2e/specs/terminal.e2e.ts) and [GitHub](../../e2e/specs/github.e2e.ts) scenarios use separate fixtures. No live model requests, personal credentials, real agent sessions or browser visits are needed. To capture the same cases from the built image, use an empty directory.

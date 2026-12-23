@@ -11,6 +11,7 @@ import {
   input,
   model,
   open,
+  openNewChat,
   review,
   row,
   saved,
@@ -399,7 +400,7 @@ describe("project knowledge and sharing", () => {
   });
 
   it("blocks malformed files and incompatible images, then sends a real image by explicit choice", async () => {
-    await $("button*=New chat").click();
+    await openNewChat();
     await model().selectByVisibleText(home);
     const selector = '[data-testid="chat-file-input"]';
     await attach(selector, "change", "Broken.pdf", "application/pdf", Buffer.from("%PDF-invalid"));
