@@ -22,7 +22,12 @@ fn add(engine: &Engine, name: &str) -> Account {
 fn input(account: &Account, chat: Option<&Chat>, prompt: &str) -> SendInput {
     SendInput {
         chat_id: chat.map(|c| c.id.clone()),
-        head: chat.map(|c| c.turns.last().unwrap().run_id.clone()),
+        head: chat
+            .and_then(|c| c.turns.last())
+            .map(|turn| turn.run_id.clone()),
+        review_draft: false,
+        fresh_from: None,
+        preserve_draft: false,
         replace: None,
         prompt: prompt.into(),
         account_id: account.id.clone(),
@@ -377,3 +382,5 @@ async fn failed_seal_does_not_claim_an_orphan_is_still_streaming() {
     );
     assert_eq!(fake.calls.lock().unwrap().len(), 1);
 }
+
+mod history;

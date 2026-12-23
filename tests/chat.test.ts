@@ -37,6 +37,10 @@ const usage: Usage = {
   priceDate: "2026-10-01",
 };
 const first: Turn = {
+  inherited: false,
+  promptOnly: false,
+  promptExcluded: false,
+  replyExcluded: false,
   runId: "run",
   prompt: "One",
   text: "Hello!",
@@ -52,7 +56,8 @@ const first: Turn = {
   usage,
   variants: ["run"],
 };
-const conversation: Chat = { id: "chat", turns: [first], usage };
+const emptyDraft = { text: "", selection: "", review: false };
+const conversation: Chat = { id: "chat", turns: [first], usage, draft: emptyDraft };
 const review: Review = {
   accountId: second.id,
   accountName: second.name,
@@ -94,9 +99,16 @@ async function launch(
   chat: Chat | null = conversation,
   accounts = [account, second],
 ) {
-  const ipc = vi.fn((cmd: string, args: Args) => {
+  const ipc = vi.fn((cmd: string, args: Args): unknown => {
     if (cmd === "list_accounts") return accounts;
-    if (cmd === "list_chats") return chat ? [{ id: chat.id, preview: "One" }] : [];
+    if (cmd === "list_chats") {
+      const id =
+        chat?.id ??
+        (ipc.mock.calls.some(([command]) => command === "send_chat") ? conversation.id : undefined);
+      return id ? [{ id, preview: "One", selected: true }] : [];
+    }
+    if (cmd === "new_draft") return emptyDraft;
+    if (cmd === "save_draft" || cmd === "select_chat") return;
     if (cmd === "load_chat") return chat;
     if (cmd === "reasoning_options") return ["low", "medium", "high"];
     return handler(cmd, args);
@@ -202,6 +214,7 @@ it("reviews literal context, cancels without sending, then forwards exact exclus
       revision: 2,
       model: "gpt",
       reasoning: "low",
+      reviewDraft: false,
     },
     review,
     excluded: ["1/assistant"],
@@ -307,7 +320,7 @@ it("follows a pending run after a webview reload without replaying it", async ()
   ipc.mockClear();
   ipc.mockReturnValueOnce({ ...conversation, turns: [{ ...first, status: "interrupted" }] });
   await vi.advanceTimersByTimeAsync(1_000);
-  expect(ipc.mock.calls).toEqual([["load_chat", { id: conversation.id }]]);
+  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(["load_chat", "list_chats"]);
   expect(store.busy).toBe(false);
   expect(app.get("article").attributes("data-status")).toBe("interrupted");
   expect(app.get(".reply").text()).toBe(first.text);
@@ -335,6 +348,8 @@ it("keeps a failed save and failed reload visible without trapping navigation or
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   ipc.mockClear();
   ipc.mockImplementation((cmd, args) => {
+    if (cmd === "save_draft" || cmd === "select_chat") return;
+    if (cmd === "new_draft") return emptyDraft;
     if (cmd === "prepare_chat") return null;
     if (cmd === "send_chat") {
       args.onUpdate.onmessage({ ...conversation, turns: [{ ...first, status: "pending" }] });
@@ -346,7 +361,12 @@ it("keeps a failed save and failed reload visible without trapping navigation or
   await composer.setValue("One");
   await send();
   await vi.advanceTimersByTimeAsync(2_000);
-  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(["prepare_chat", "send_chat", "load_chat"]);
+  expect(ipc.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd !== "list_chats")).toEqual([
+    "save_draft",
+    "prepare_chat",
+    "send_chat",
+    "load_chat",
+  ]);
   expect(app.get('[role="alert"]').text()).toContain("Couldn’t verify the saved reply");
   expect(app.get(".reply").text()).toBe("Keep this partial");
   expect(app.find('[aria-label="Stop response"]').exists()).toBe(false);
@@ -368,6 +388,7 @@ it("restores the durable snapshot once on a rejected send after acceptance", asy
       args.onUpdate.onmessage({ ...conversation, turns: [{ ...first, status: "pending" }] });
       throw "Failed to save";
     }
+    if (cmd === "list_chats") return [];
     if (cmd === "load_chat")
       return { ...conversation, turns: [{ ...first, status: "interrupted" }] };
     return null;
@@ -375,7 +396,12 @@ it("restores the durable snapshot once on a rejected send after acceptance", asy
   await composer.setValue("One");
   await send();
   await flushPromises();
-  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(["prepare_chat", "send_chat", "load_chat"]);
+  expect(ipc.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd !== "list_chats")).toEqual([
+    "save_draft",
+    "prepare_chat",
+    "send_chat",
+    "load_chat",
+  ]);
   expect(app.get("article").attributes("data-status")).toBe("interrupted");
   expect(app.get('[role="alert"]').text()).toBe("Failed to save");
   expect(app.get('[aria-label="Retry response"]').attributes("disabled")).toBeUndefined();
@@ -408,4 +434,130 @@ it("pins a fast reply before queued scroll events and respects manual scrollback
   store.current = { ...conversation, turns: [first, { ...next, text: "More text" }] };
   await flushPromises();
   expect(scroll.element.scrollTop).toBe(50);
+});
+
+it("keeps simultaneous channels, follow-up drafts and stop isolated across navigation", async () => {
+  const { store, ipc } = await launch(vi.fn());
+  const child = { ...conversation, id: "other", turns: [] };
+  const chats = [conversation, child];
+  const streams = new Map<string, { channel: Channel<Update>; finish: (result: Chat) => void }>();
+  const snapshot = (id: string, status: Turn["status"], text = "") => ({
+    ...conversation,
+    id,
+    turns: [{ ...first, runId: id + "-run", variants: [id + "-run"], status, text }],
+  });
+  ipc.mockImplementation((cmd, args) => {
+    const { id, input } = args as unknown as { id: string; input: { chatId: string } };
+    if (cmd === "list_chats")
+      return chats.map((item) => ({
+        id: item.id,
+        preview: item.id,
+        status: streams.has(item.id) ? "pending" : null,
+      }));
+    if (cmd === "load_chat") return chats.find((item) => item.id === id);
+    if (cmd === "send_chat") {
+      return new Promise<Chat>((finish) => {
+        streams.set(input.chatId, { channel: args.onUpdate, finish });
+        args.onUpdate.onmessage(snapshot(input.chatId, "pending"));
+      });
+    }
+    return null;
+  });
+  store.draft = "Root";
+  await store.submit();
+  store.draft = "Next root";
+  await store.open(child.id);
+  expect(store.draft).toBe("");
+  store.draft = "Child";
+  await store.submit();
+  store.draft = "Next child";
+  const rootRun = streams.get(conversation.id)!;
+  const childRun = streams.get(child.id)!;
+  rootRun.channel.onmessage({ runId: "chat-run", text: "Root partial" });
+  childRun.channel.onmessage({ runId: "other-run", text: "Child partial" });
+  expect(store.current?.turns[0].text).toBe("Child partial");
+  expect(store.recents.every((item) => item.status === "streaming")).toBe(true);
+  await store.open(conversation.id);
+  expect(store.draft).toBe("Next root");
+  expect(store.current?.turns[0].text).toBe("Root partial");
+  await store.stop();
+  expect(ipc).toHaveBeenCalledWith("stop_chat", { runId: "chat-run" });
+  await store.open(child.id);
+  rootRun.finish(snapshot("chat", "stopped", "Root partial"));
+  await flushPromises();
+  rootRun.channel.onmessage({ runId: "chat-run", text: "Too late" });
+  expect(store.active).toBe("other-run");
+  expect(store.draft).toBe("Next child");
+  childRun.finish(snapshot("other", "completed", "Child done"));
+  await flushPromises();
+  expect(store.current?.turns[0].text).toBe("Child done");
+  expect(store.draft).toBe("Next child");
+  expect(ipc.mock.calls.filter(([cmd]) => cmd === "send_chat")).toHaveLength(2);
+});
+
+it("persists a scratch draft with its chosen destination and rejects a stale revision", async () => {
+  const { store, ipc } = await launch(vi.fn());
+  const choice = store.models[1].key;
+  const scratch = { text: "Keep this local", selection: choice, review: false };
+  ipc.mockImplementation((cmd) => {
+    if (cmd === "reasoning_options") return [];
+    if (cmd === "new_draft") return scratch;
+    if (cmd === "list_chats") return [];
+    if (cmd === "load_chat") return conversation;
+    return null;
+  });
+  await store.open();
+  expect(store.draft).toBe(scratch.text);
+  expect(store.selected?.account.id).toBe(second.id);
+  store.draft = "My changed message";
+  await store.open(conversation.id);
+  expect(ipc).toHaveBeenCalledWith("save_draft", {
+    id: null,
+    draft: { ...scratch, text: "My changed message" },
+  });
+  expect(store.selected?.account.id).toBe(account.id);
+  useProvidersStore().update({ ...second, revision: second.revision + 1 });
+  await store.open();
+  expect(store.selected).toBeUndefined();
+  await store.submit();
+  expect(ipc).not.toHaveBeenCalledWith("prepare_chat", expect.anything());
+});
+
+it("flushes coalesced writes in order and keeps unsaved text visible on a storage error", async () => {
+  const { store, ipc } = await launch(vi.fn());
+  let finish!: () => void;
+  ipc.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+  store.draft = "A";
+  store.draft = "AB";
+  store.draft = "ABC";
+  const opening = store.open();
+  await flushPromises();
+  expect(store.current?.id).toBe("chat");
+  finish();
+  await opening;
+  expect(ipc.mock.calls.filter(([cmd]) => cmd === "save_draft").map(([, args]) => args)).toEqual([
+    { id: "chat", draft: expect.objectContaining({ text: "A" }) },
+    { id: "chat", draft: expect.objectContaining({ text: "ABC" }) },
+  ]);
+  ipc.mockImplementation(() => {
+    throw "No storage";
+  });
+  store.draft = "Keep typing";
+  await store.open("chat");
+  expect(store.error).toContain("save the draft");
+  expect(store.draft).toBe("Keep typing");
+  expect(store.current).toBeNull();
+});
+
+it("updates background activity after a renderer reload without loading or replaying hidden turns", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { store, ipc } = await launch(vi.fn());
+  const chat = store.recents[0];
+  store.recents = [chat, { ...chat, id: "hidden", status: "streaming" }];
+  ipc.mockClear();
+  ipc.mockReturnValueOnce([chat, { ...chat, id: "hidden", status: "completed" }]);
+  await flushPromises();
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(["list_chats"]);
+  expect(store.byId.get("hidden")?.status).toBe("completed");
 });

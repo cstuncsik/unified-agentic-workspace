@@ -1,10 +1,20 @@
 import { browser, $, $$, expect } from "@wdio/globals";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import {
+  addAccount,
+  capture,
+  completed,
+  control,
+  input,
+  model,
+  review,
+  submit,
+  test,
+} from "../chat";
 
 const prompt = "How should I plan a weekend photo walk in Budapest?";
 const followUp = "Suggest a starting point for the first hour.";
@@ -78,59 +88,6 @@ const fixture = createServer(async (req, res) => {
   }
 });
 
-const test = (name: string) => $('[data-testid="' + name + '"]');
-const control = (name: string) => $('[aria-label="' + name + '"]');
-const model = () => control("Chat model");
-const input = () => control("Message");
-const review = () => test("destination-review");
-const completed = () => $('article:last-child[data-status="completed"]');
-
-async function capture(name: string) {
-  const dir = process.env.UAW_SCREENSHOTS;
-  if (!dir) return;
-  // Let WebKit paint the changed dialog/viewport before taking its snapshot.
-  await browser.executeAsync((done: () => void) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => done()));
-  });
-  fs.mkdirSync(dir, { recursive: true });
-  // WebKitGTK's WebDriver screenshot endpoint can hang on a modal after
-  // reloadSession. In Docker, capture the app rectangle on the isolated Xvfb
-  // display instead. Do not read from a developer's desktop.
-  if (process.env.UAW_XVFB_CAPTURE !== "1")
-    throw new Error("Use the isolated Docker test image for screenshots.");
-  const { width, height, x, y } = await browser.getWindowRect();
-  execFileSync(
-    "import",
-    [
-      "-window",
-      "root",
-      "-crop",
-      width + "x" + height + "+" + x + "+" + y,
-      "-strip",
-      path.join(dir, name + ".png"),
-    ],
-    { timeout: 5000 },
-  );
-}
-
-async function add(provider: string, name: string, models?: string, secret?: string) {
-  await test("add-account").click();
-  await test("account-provider").selectByAttribute("value", provider);
-  await test("account-name").setValue(name);
-  await test("account-endpoint").setValue(base);
-  if (secret) await test("account-key").setValue(secret);
-  if (models) await test("account-models").setValue(models);
-  if (name === "Studio") await capture("account-setup");
-  await test("save-account").click();
-  await test("add-account").waitForDisplayed();
-}
-
-async function submit(text: string) {
-  await input().setValue(text);
-  await control("Send message").waitForEnabled();
-  await control("Send message").click();
-}
-
 describe("multi-provider conversation", () => {
   before(async () => {
     fixture.listen(0, "127.0.0.1");
@@ -149,11 +106,11 @@ describe("multi-provider conversation", () => {
 
   it("discovers models, accepts manual IDs and stops a stalled Anthropic stream", async () => {
     await control("Connect a provider").click();
-    await add("anthropic", "Field notes", undefined, key);
+    await addAccount(base, "anthropic", "Field notes", undefined, key);
     await test("refresh-models").click();
     await expect(test("provider-row")).toHaveText(expect.stringContaining("Connected"));
-    await add("openAi", "Studio", "gpt-5.4", key);
-    await add("ollama", "Home", "qwen3");
+    await addAccount(base, "openAi", "Studio", "gpt-5.4", key, "account-setup");
+    await addAccount(base, "ollama", "Home", "qwen3");
     await control("Close settings").click();
     await model().selectByVisibleText("claude-sonnet-4-6 · Field notes");
     await control("Reasoning effort").selectByVisibleText("medium");
@@ -242,7 +199,7 @@ describe("multi-provider conversation", () => {
   it("never invokes a CLI or leaks server diagnostics when an API key fails", async () => {
     await $("button*=Settings").click();
     await test("providers-tab").click();
-    await add("anthropic", "Other", "claude-haiku-4-5", "invalid-key");
+    await addAccount(base, "anthropic", "Other", "claude-haiku-4-5", "invalid-key");
     await control("Close settings").click();
     await model().selectByVisibleText("claude-haiku-4-5 · Other");
     await submit("Test a fresh request");

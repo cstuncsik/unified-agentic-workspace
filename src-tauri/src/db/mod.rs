@@ -14,6 +14,7 @@ const CHAT_MIGRATIONS: &[Migration] = &[
     ),
     (2, "accounts", include_str!("chat/0002_accounts.sql")),
     (3, "chat", include_str!("chat/0003_chat.sql")),
+    (4, "history", include_str!("chat/0004_history.sql")),
 ];
 
 pub fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
@@ -178,6 +179,106 @@ mod tests {
                 assert!(!has_table(db, "workspaces"));
             }
         });
+    }
+
+    #[test]
+    fn populated_v03_profile_preserves_selected_path_alternatives_and_provider() {
+        use crate::engine::{Engine, Profile};
+        use serde_json::{json, to_value};
+
+        let dir = tempdir().unwrap();
+        let profile = Profile::isolated(dir.path()).unwrap();
+        let path = profile.database();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut db = Connection::open(&path).unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut db, &CHAT_MIGRATIONS[..3]).unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(
+            r#"
+            INSERT INTO accounts VALUES ('a','openAi','Studio','http://localhost:8080',7,
+                'key-ref','["manual"]','["first"]');
+            INSERT INTO conversations VALUES ('thread','next','2026-12-21');
+        "#,
+        )
+        .unwrap();
+        for (id, prompt, parent, context) in [
+            ("a", "First attempt", None, json!([])),
+            ("b", "Selected variant", None, json!([])),
+            ("next", "Continue", Some("b"), json!(["b/user"])),
+        ] {
+            let destination = json!({"accountId":"a", "accountName":"Studio", "provider":"openAi",
+                "endpoint":"http://localhost:8080", "model":"first", "revision":7, "reasoning":null});
+            let usage = json!({"input":8,"output":4,"estimated":false,"inputEstimated":false,
+                "outputEstimated":false,"cost":0.01,"priceDate":"2026-12-21"});
+            tx.execute(
+                "INSERT INTO runs VALUES(?1,'thread',?2,?3,?4,'completed','',?5,NULL,'2026-12-21')",
+                rusqlite::params![
+                    id,
+                    parent,
+                    destination.to_string(),
+                    context.to_string(),
+                    usage.to_string()
+                ],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO message_parts VALUES(?1||'/user',?1,'user',0,?2),
+                                                (?1||'/assistant',?1,'assistant',0,'reply '||?1)",
+                [id, prompt],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO run_events VALUES (?1,0,'completed','2026-12-21')",
+                [id],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        drop(db);
+
+        let engine = Engine::open(profile).unwrap();
+        let summary = &to_value(engine.list_chats().unwrap()).unwrap()[0];
+        assert_eq!(summary["preview"], "Selected variant");
+        assert_eq!(summary["selected"], true);
+        assert_eq!(summary["relation"], "root");
+        let chat = to_value(engine.load_chat("thread").unwrap()).unwrap();
+        let empty_draft = json!({"text":"", "selection":"", "review":false});
+        assert_eq!(chat["draft"], empty_draft);
+        assert_eq!(to_value(engine.new_draft().unwrap()).unwrap(), empty_draft);
+        let first = &chat["turns"][0];
+        assert_eq!(first["variants"], json!(["a", "b"]));
+        assert_eq!(first["accountName"], "Studio");
+        assert_eq!(first["model"], "first");
+        assert_eq!(first["replyExcluded"], true);
+        assert_eq!(chat["turns"][1]["text"], "reply next");
+        assert_eq!(chat["usage"]["input"], 24);
+        assert_eq!(chat["usage"]["cost"], 0.03);
+        let alternative = to_value(engine.select_variant("thread", "a").unwrap()).unwrap();
+        assert_eq!(alternative["turns"][0]["prompt"], "First attempt");
+        let account = &engine.list_accounts().unwrap()[0];
+        assert!(account.has_key);
+        assert_eq!(account.revision, 7);
+        assert_eq!(account.models, ["first", "manual"]);
+        assert_eq!(account.manual_models, ["manual"]);
+        let db = engine.db.lock().unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM run_events", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            db.query_row("SELECT key_ref FROM accounts", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "key-ref"
+        );
+        assert!(!db
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap());
     }
 
     #[test]

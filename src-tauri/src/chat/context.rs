@@ -58,7 +58,18 @@ impl Plan {
             history: vec![],
             prompt: input.prompt.clone(),
         };
-        let Some(id) = &input.chat_id else {
+        let chat = input
+            .chat_id
+            .as_deref()
+            .map(|id| store::load(db, id))
+            .transpose()
+            .map_err(|_| STALE)?;
+        let needs_review = input.review_draft
+            || (input.replace.is_none() && chat.as_ref().is_some_and(|c| c.draft.review));
+        let turns = chat.map(|c| c.turns).unwrap_or_default();
+        let Some(head) = turns.last() else {
+            // An independent child can have a parent, title and draft before
+            // its first run. Its parent's history never enters this plan.
             if input.head.is_some() || input.replace.is_some() {
                 return Err(STALE.into());
             }
@@ -66,40 +77,52 @@ impl Plan {
                 account,
                 parent: None,
                 review,
-                confirm: false,
+                confirm: needs_review,
             });
         };
-        let chat = store::load(db, id).map_err(|_| STALE)?;
-        let head = chat.turns.last().ok_or(STALE)?;
         if Some(&head.run_id) != input.head.as_ref()
             || matches!(head.status.as_str(), "pending" | "streaming")
         {
             return Err(STALE.into());
         }
         let end = match &input.replace {
-            Some(run) => chat
-                .turns
+            Some(run) => turns
                 .iter()
-                .position(|t| &t.run_id == run)
+                .position(|t| &t.run_id == run && !t.inherited)
                 .ok_or(STALE)?,
-            None => chat.turns.len(),
+            None => turns.len(),
         };
         // Retry/edit reuses the original context, including its exclusions.
         // Continuation inherits that context plus the last visible pair.
-        let previous = chat.turns.get(end).unwrap_or(head);
-        let mut ids = store::manifest(db, &previous.run_id).map_err(|_| DATABASE)?;
-        if input.replace.is_none() {
-            ids.push(format!("{}/user", head.run_id));
-            if !head.text.is_empty() {
-                ids.push(format!("{}/assistant", head.run_id));
+        let previous = turns.get(end).unwrap_or(head);
+        let prefix = &turns[..end];
+        let mut ids = if previous.inherited {
+            // No local run yet. Never consult a source run: its selected
+            // variant may have changed, or the source may have been deleted.
+            None
+        } else {
+            let mut ids = store::manifest(db, &previous.run_id).map_err(|_| DATABASE)?;
+            if input.replace.is_none() {
+                ids.push(format!("{}/user", head.run_id));
+                if !head.text.is_empty() {
+                    ids.push(format!("{}/assistant", head.run_id));
+                }
             }
-        }
-        let prefix = &chat.turns[..end];
-        let mut ids = ids.into_iter().peekable();
+            Some(ids.into_iter().peekable())
+        };
         for turn in prefix {
-            for (role, body) in [("user", &turn.prompt), ("assistant", &turn.text)] {
+            for (role, body, excluded) in [
+                ("user", &turn.prompt, turn.prompt_excluded),
+                ("assistant", &turn.text, turn.reply_excluded),
+            ] {
                 let id = format!("{}/{role}", turn.run_id);
-                if ids.next_if_eq(&id).is_some() {
+                // An older variant's manifest may predate a later exclusion.
+                // Consume the matching ID but honor both sets of exclusions.
+                let included = match &mut ids {
+                    Some(ids) => ids.next_if_eq(&id).is_some(),
+                    None => !body.is_empty(),
+                };
+                if included && !excluded {
                     review.history.push(Part {
                         id,
                         message: Message {
@@ -110,12 +133,16 @@ impl Plan {
                 }
             }
         }
-        if ids.next().is_some() {
+        if ids.is_some_and(|mut ids| ids.next().is_some()) {
             return Err(STALE.into());
         }
-        let confirm =
-            !previous.destination.matches(&account) || !head.destination.matches(&account);
-        let parent = prefix.last().map(|t| t.run_id.clone());
+        let confirm = needs_review
+            || !previous.destination.matches(&account)
+            || !head.destination.matches(&account);
+        let parent = prefix
+            .last()
+            .filter(|t| !t.inherited)
+            .map(|t| t.run_id.clone());
         let plan = Self {
             account,
             parent,

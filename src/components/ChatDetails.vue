@@ -39,13 +39,13 @@ defineExpose({ focus: () => close.value?.focus() });
         <dd>{{ characters }}</dd>
       </div>
     </dl>
-    <p>Drafts stay in this window until you switch chats or quit.</p>
+    <p>Each chat saves its own draft on this device.</p>
     <template v-if="usage">
       <h3>Conversation usage</h3>
       <ChatUsage :usage="usage" total />
       <p>
-        Totals include earlier variants and partial replies. Cost estimates may differ from your
-        bill.
+        Totals include this chat’s variants and partial replies. Inherited turns are excluded. Cost
+        estimates may differ from your bill.
       </p>
     </template>
     <h3>Keyboard shortcuts</h3>

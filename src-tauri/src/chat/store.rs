@@ -1,10 +1,11 @@
 //! SQLite access stays synchronous. Transactions never span provider or keychain I/O.
-use super::{Chat, Destination, Summary, Turn, Usage};
+use super::{history, Chat, Destination, Draft, SendInput, Summary, Turn, Usage};
 use crate::util::now_rfc3339;
 use rusqlite::{params, Connection, Result, Row};
 use serde::{de::DeserializeOwned, Serialize};
+use std::collections::HashSet;
 
-fn json(value: &impl Serialize) -> Result<String> {
+pub(super) fn json(value: &impl Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
@@ -14,26 +15,43 @@ fn decode<T: DeserializeOwned>(row: &Row, col: &str) -> Result<T> {
 
 pub fn list(db: &Connection) -> Result<Vec<Summary>> {
     let mut q = db.prepare(
-        "WITH RECURSIVE path(chat,run) AS (
-             SELECT id,head FROM conversations
-             UNION ALL
-             SELECT chat,r.parent FROM path JOIN runs r ON r.id=run WHERE r.parent IS NOT NULL
-         )
-         SELECT c.id, substr(m.body,1,80) FROM conversations c
-         JOIN path ON path.chat=c.id JOIN runs r ON path.run=r.id AND r.parent IS NULL
-         JOIN message_parts m ON m.run_id=r.id AND m.role='user' AND m.position=0
+        "SELECT c.id,c.title,c.parent_id,c.relation,c.fork_point,c.starred,c.archived,c.expanded,
+                r.status,p.selected_chat IS c.id AS selected
+         FROM conversations c CROSS JOIN local_profile p LEFT JOIN runs r ON c.head=r.id
          ORDER BY c.updated_at DESC, c.rowid DESC",
     )?;
     let rows = q.query_map([], |row| {
         Ok(Summary {
-            id: row.get(0)?,
-            preview: row.get(1)?,
+            id: row.get("id")?,
+            preview: row.get("title")?,
+            parent_id: row.get("parent_id")?,
+            relation: row.get("relation")?,
+            fork_point: row.get("fork_point")?,
+            starred: row.get("starred")?,
+            archived: row.get("archived")?,
+            expanded: row.get("expanded")?,
+            selected: row.get("selected")?,
+            status: row.get("status")?,
         })
     })?;
     rows.collect()
 }
 
+pub(super) fn draft(row: &Row) -> Result<Draft> {
+    Ok(Draft {
+        text: row.get(0)?,
+        selection: row.get(1)?,
+        review: row.get(2)?,
+    })
+}
+
 pub fn load(db: &Connection, id: &str) -> Result<Chat> {
+    let draft = db.query_row(
+        "SELECT draft,draft_selection,review_draft FROM conversations WHERE id=?1",
+        [id],
+        draft,
+    )?;
+    // Inherited turns have stable source IDs, but no local run or variants.
     // Load only the visible path. Other variants contribute their usage,
     // without transferring their text to the webview or the next provider.
     let mut q = db.prepare(
@@ -42,16 +60,21 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
             UNION ALL
             SELECT parent,depth+1 FROM runs JOIN path USING(id) WHERE parent IS NOT NULL
          )
-         SELECT r.id,r.status,r.destination,r.usage,r.error,p.body AS prompt,
-                coalesce(a.body,r.checkpoint) AS reply,
+         SELECT f.source_run AS id,f.status,f.destination,f.usage,f.error,f.prompt,f.reply,
+                json_array(f.source_run) AS variants,1 AS inherited,
+                f.prompt_only,f.prompt_excluded,f.reply_excluded,f.position AS pos
+         FROM fork_turns f WHERE f.conversation_id=?1
+         UNION ALL
+         SELECT r.id,r.status,r.destination,r.usage,r.error,p.body,coalesce(a.body,r.checkpoint),
                 (SELECT json_group_array(v.id ORDER BY v.rowid) FROM runs v
-                  WHERE v.conversation_id=?1 AND v.parent IS r.parent) AS variants
+                  WHERE v.conversation_id=?1 AND v.parent IS r.parent),
+                0,0,0,0,-path.depth
          FROM path JOIN runs r USING(id)
          JOIN message_parts p ON p.run_id=r.id AND p.role='user' AND p.position=0
          LEFT JOIN message_parts a ON a.run_id=r.id AND a.role='assistant' AND a.position=0
-         ORDER BY path.depth DESC",
+         ORDER BY inherited DESC,pos ASC",
     )?;
-    let turns = q
+    let mut turns = q
         .query_map([id], |row| {
             Ok(Turn {
                 run_id: row.get("id")?,
@@ -62,15 +85,32 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
                 destination: decode(row, "destination")?,
                 usage: decode(row, "usage")?,
                 variants: decode(row, "variants")?,
+                inherited: row.get("inherited")?,
+                prompt_only: row.get("prompt_only")?,
+                prompt_excluded: row.get("prompt_excluded")?,
+                reply_excluded: row.get("reply_excluded")?,
             })
         })?
-        .collect::<Result<_>>()?;
+        .collect::<Result<Vec<_>>>()?;
+    // Excluded messages stay visible. Use the most recent sharing choices
+    // even when a new fork stops *before* the turn that made the exclusions.
+    if let Some((head, prefix)) = turns.split_last_mut() {
+        if !head.inherited {
+            let shared: HashSet<_> = manifest(db, &head.run_id)?.into_iter().collect();
+            for turn in prefix {
+                turn.prompt_excluded = !shared.contains(&format!("{}/user", turn.run_id));
+                turn.reply_excluded = !turn.text.is_empty()
+                    && !shared.contains(&format!("{}/assistant", turn.run_id));
+            }
+        }
+    }
     let mut q = db.prepare("SELECT usage FROM runs WHERE conversation_id=?1")?;
     let mut usage = q.query_map([id], |r| decode::<Usage>(r, "usage"))?;
-    let first = usage.next().ok_or(rusqlite::Error::QueryReturnedNoRows)??;
+    let first = usage.next().transpose()?.unwrap_or_default();
     let total = usage.try_fold(first, |acc, next| next.map(|n| acc.combine(n)))?;
     Ok(Chat {
         id: id.to_owned(),
+        draft,
         turns,
         usage: total,
     })
@@ -121,7 +161,7 @@ pub struct Pending<'a> {
     pub chat: &'a str,
     pub run: &'a str,
     pub parent: Option<&'a str>,
-    pub prompt: &'a str,
+    pub input: &'a SendInput,
     pub destination: &'a Destination,
     pub context: Vec<&'a str>,
 }
@@ -133,15 +173,37 @@ pub fn begin(db: &mut Connection, pending: Pending) -> Result<Chat> {
         chat,
         run,
         parent,
-        prompt,
+        input,
         destination,
         context,
     } = pending;
+    let prompt = &input.prompt;
+    // Consume exactly the submitted draft with the pending run. Newer typing,
+    // a saved draft during edit or retry, and other chats are independent.
+    if input.replace.is_none() && !input.preserve_draft {
+        if let Some(id) = input.chat_id.as_ref().or(input.fresh_from.as_ref()) {
+            tx.execute(
+                "UPDATE conversations SET draft='',draft_selection='',review_draft=0
+                 WHERE id=?1 AND draft=?2",
+                params![id, prompt],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE local_profile SET new_draft='',new_draft_selection='' WHERE new_draft=?1",
+                [prompt],
+            )?;
+        }
+    }
     tx.execute(
-        "INSERT INTO conversations(id,head,updated_at) VALUES(?1,?2,?3)
-         ON CONFLICT(id) DO UPDATE SET head=excluded.head,updated_at=excluded.updated_at",
-        params![chat, run, now],
+        "INSERT INTO conversations(id,head,updated_at,title) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(id) DO UPDATE SET head=excluded.head,updated_at=excluded.updated_at,
+            title=CASE WHEN head IS NULL AND NOT manual_title AND relation!='fork'
+                       THEN excluded.title ELSE title END",
+        params![chat, run, now, history::title(prompt)],
     )?;
+    if input.chat_id.is_none() {
+        tx.execute("UPDATE local_profile SET selected_chat=?1", [chat])?;
+    }
     tx.execute(
         "INSERT INTO runs(id,conversation_id,parent,destination,context,status,usage,created_at)
          VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)",

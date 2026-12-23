@@ -56,11 +56,20 @@ async function start(text: string) {
   focus();
 }
 watch(
-  () => chat.editing,
+  () => chat.editing?.runId,
   async () => {
     await nextTick();
     focus();
   },
+);
+watch(
+  [() => chat.current?.id, () => chat.reviewDraft, () => chat.editing?.runId],
+  () => {
+    // Restore sizing for a programmatic draft change in older webviews.
+    autosize?.destroy();
+    autosize = enhanceAutosize(input.value);
+  },
+  { flush: "post" },
 );
 watch(draft, (value) => {
   if (!value) input.value?.style.removeProperty("height");
@@ -118,6 +127,9 @@ defineExpose({ focus });
         >
           Cancel edit
         </button>
+      </div>
+      <div v-else-if="chat.reviewDraft" class="notice">
+        Child result added to your draft. Review the message and destination before sending.
       </div>
       <textarea
         ref="input"
@@ -210,9 +222,7 @@ defineExpose({ focus });
         <component :is="item.icon" :size="16" :class="item.color" />{{ item.label }}
       </button>
     </div>
-    <p v-else-if="!chat.current && !chat.selected" class="note">
-      Your draft clears when you close this window.
-    </p>
+    <p v-else-if="!chat.current && !chat.selected" class="note">Drafts are saved on this device.</p>
   </div>
 </template>
 
