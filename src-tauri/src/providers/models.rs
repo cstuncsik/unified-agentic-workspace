@@ -1,4 +1,20 @@
-use crate::accounts::Provider;
+use crate::accounts::{Account, Provider};
+
+pub(super) const OUTPUT_LIMIT: u64 = 16_384;
+
+/// Reserve the entire input context plus the explicit output limit at
+/// Standard rates. Never apply these assumptions to a proxy or custom model.
+/// https://developers.openai.com/api/docs/models/gpt-4o-mini
+pub fn max_cost_micros(account: &Account, model: &str) -> Option<u64> {
+    if account.provider != Provider::OpenAi
+        || account.endpoint != "https://api.openai.com/v1"
+        || model != "gpt-4o-mini"
+    {
+        return None;
+    }
+    // Hundredths of a US dollar per million tokens, rounded up once.
+    Some((128_000 * 15 + OUTPUT_LIMIT * 60).div_ceil(100))
+}
 
 const BASIC: &[&str] = &["low", "medium", "high"];
 const EXTENDED: &[&str] = &["low", "medium", "high", "xhigh", "max"];

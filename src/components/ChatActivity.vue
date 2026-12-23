@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { Check, CircleAlert, Pause, Square } from "@lucide/vue";
-import type { Turn } from "../types/chat";
+import { Check, CircleAlert, Pause, ShieldQuestion, Square, Timer } from "@lucide/vue";
+import type { State } from "../utils/chatTree";
 
-const props = defineProps<{ states: Turn["status"][]; collapsed?: boolean }>();
+const props = defineProps<{ states: State[]; collapsed?: boolean }>();
 const labels = {
+  approval: "awaiting approval",
+  running: "running",
+  waiting: "waiting",
   streaming: "responding",
   pending: "waiting",
   failed: "failed",
@@ -13,7 +16,7 @@ const labels = {
   completed: "completed",
 };
 const counts = computed(() =>
-  (Object.keys(labels) as Turn["status"][])
+  (Object.keys(labels) as State[])
     .map((status) => ({ status, count: props.states.filter((state) => state === status).length }))
     .filter(({ count }) => count),
 );
@@ -21,7 +24,10 @@ const label = computed(() =>
   counts.value.map(({ count, status }) => `${count} ${labels[status]}`).join(" · "),
 );
 const live = computed(
-  () => props.states.filter((status) => status === "pending" || status === "streaming").length,
+  () =>
+    props.states.filter((status) =>
+      ["pending", "streaming", "waiting", "approval", "running"].includes(status),
+    ).length,
 );
 const first = computed(() => counts.value[0]);
 </script>
@@ -35,12 +41,17 @@ const first = computed(() => counts.value[0]);
     data-testid="chat-activity"
     :data-status="first.status"
   >
-    <Check v-if="first.status === 'completed'" :size="14" />
+    <ShieldQuestion v-if="first.status === 'approval'" :size="16" />
+    <Timer v-else-if="first.status === 'waiting'" :size="14" />
+    <Check v-else-if="first.status === 'completed'" :size="14" />
     <CircleAlert v-else-if="first.status === 'failed'" :size="14" />
     <Pause v-else-if="first.status === 'interrupted'" :size="13" />
     <Square v-else-if="first.status === 'stopped'" :size="11" />
     <i v-else></i>
-    <strong v-if="collapsed && live">{{ live }} live</strong>
+    <strong v-if="first.status === 'approval'"
+      >Review{{ first.count > 1 ? " · " + first.count : "" }}</strong
+    >
+    <strong v-else-if="collapsed && live">{{ live }} live</strong>
     <template v-else-if="first.count > 1">{{ first.count }}</template>
   </span>
 </template>
@@ -58,6 +69,11 @@ span {
 [data-status="failed"] {
   color: var(--re-color-danger-text);
 }
+[data-status="approval"] {
+  color: light-dark(#945206, #ffbe74);
+}
+[data-status="running"],
+[data-status="waiting"],
 [data-status="streaming"],
 [data-status="pending"] {
   color: var(--accent);

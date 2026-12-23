@@ -209,3 +209,19 @@ it("offers independent child creation and rename, protects active chats and conf
   await flushPromises();
   expect(update).toHaveBeenCalledWith("Trip", { kind: "delete" });
 });
+
+it("prioritizes delegated approvals in a collapsed branch and announces each hidden state", () => {
+  const { sidebar } = launch([
+    chat("Trip", null, { expanded: false, status: "streaming", activity: "waiting" }),
+    chat("Route", "Trip", { status: "pending", activity: "running" }),
+    chat("Fares", "Trip", { status: "pending", activity: "approval" }),
+    chat("Archive", "Trip", { status: "failed" }),
+    chat("Past", "Trip", { status: "completed" }),
+    chat("Stopped", "Trip", { status: "stopped" }),
+  ]);
+  const activity = sidebar.get('[data-testid="chat-activity"]');
+  expect(activity.attributes("data-status")).toBe("approval");
+  expect(activity.attributes("aria-label")).toBe(
+    "1 awaiting approval · 1 running · 1 waiting · 1 failed · 1 stopped · 1 completed",
+  );
+});

@@ -4,9 +4,12 @@ import * as api from "../api/chat";
 import { createChat, moveChat } from "../api/library";
 import { useLibraryStore } from "./library";
 import type { ChatChange, RecentChat, Review, Send, Turn, Update } from "../types/chat";
+import type { Integration, Limits, RunOptions } from "../types/tools";
 import { chatPath } from "../utils/chatPath";
 import { chatSession, type ChatSession } from "./chatSession";
 import { useProvidersStore } from "./providers";
+
+const RETRY_ACTIVITY = "Couldn’t refresh tool activity. Retrying…";
 
 function message(e: unknown) {
   return typeof e === "string" ? e : "Couldn’t reach UAW. Reopen the desktop app to retry.";
@@ -16,13 +19,17 @@ function running(status?: Turn["status"] | null) {
   return status === "pending" || status === "streaming";
 }
 
+function limitsOnly(limits: Limits): RunOptions {
+  return { mcp: false, delegate: false, searchId: null, limits };
+}
+
 export const useChatStore = defineStore("chat", () => {
   const providers = useProvidersStore();
   const library = useLibraryStore();
   const recents = shallowRef<RecentChat[]>([]);
   const byId = computed(() => new Map(recents.value.map((chat) => [chat.id, chat])));
   const session = shallowRef(chatSession());
-  const live = new Map<string, ChatSession>();
+  const live = new Map<string, { owner: ChatSession }>();
   const edits = new Map<string, ChatSession>();
   const state = computed(() => session.value.state);
   const current = computed({
@@ -31,6 +38,63 @@ export const useChatStore = defineStore("chat", () => {
   });
   const path = computed(() => (current.value ? chatPath(byId.value, current.value.id) : []));
   const summary = computed(() => (current.value ? byId.value.get(current.value.id) : undefined));
+  // Each selection belongs to one pending send. Never carry a server or
+  // project grant into another chat or silently drop a requested budget.
+  const choices = ref(
+    new Map<
+      string | null,
+      { options: RunOptions; projectId: string | null; search: string | null; stale?: boolean }
+    >(),
+  );
+  const toolChoice = computed({
+    get() {
+      const choice = choices.value.get(current.value?.id ?? null);
+      const limits = state.value.limits;
+      if (choice || !limits) return choice;
+      // Restoring a draft must never authorize tools after a restart.
+      return {
+        options: limitsOnly(limits),
+        projectId: summary.value?.projectId ?? null,
+        search: null,
+      };
+    },
+    set(value) {
+      const id = current.value?.id ?? null;
+      if (value) choices.value.set(id, value);
+      else choices.value.delete(id);
+      state.value.limits = value?.options.limits;
+      if (state.value.text) session.value.setDraft(state.value.text);
+    },
+  });
+  function clearTools() {
+    const choice = toolChoice.value;
+    if (!choice) return;
+    toolChoice.value = {
+      options: limitsOnly(choice.options.limits),
+      projectId: summary.value?.projectId ?? null,
+      search: null,
+    };
+  }
+  function invalidateTools(
+    { id, kind }: Pick<Integration, "id" | "kind">,
+    projectId?: string | null,
+  ) {
+    for (const choice of choices.value.values()) {
+      if (
+        kind === "search"
+          ? choice.options.searchId === id
+          : choice.options.mcp && (projectId === undefined || choice.projectId === projectId)
+      )
+        choice.stale = true;
+    }
+  }
+  const toolWarning = computed(() => {
+    const choice = toolChoice.value;
+    if (!choice) return "";
+    if (choice.projectId !== (summary.value?.projectId ?? null))
+      return "Project changed. Review tools and limits.";
+    return choice.stale ? "Connections changed. Review tools and limits." : "";
+  });
   const editing = computed(() => state.value.editing);
   const draft = computed({
     get: () => editing.value?.text ?? state.value.text,
@@ -54,7 +118,9 @@ export const useChatStore = defineStore("chat", () => {
   // Serialize quick local transitions, never the lifetime of a provider request.
   const transitioning = ref(false);
   const busy = computed(() => transitioning.value || Boolean(pending.value || active.value));
-  const canRun = computed(() => !busy.value && !recoveryError.value && !library.reading);
+  const canRun = computed(
+    () => !busy.value && !recoveryError.value && !library.reading && !toolWarning.value,
+  );
 
   const models = computed(() =>
     providers.accounts.flatMap((account) =>
@@ -127,7 +193,7 @@ export const useChatStore = defineStore("chat", () => {
     const chats = await api.listChats();
     if (requested === revision) {
       recents.value = chats.map((item) => {
-        const turn = live.get(item.id)?.state.chat?.turns.slice(-1)[0];
+        const turn = live.get(item.id)?.owner.state.chat?.turns.slice(-1)[0];
         return turn?.status === "streaming" ? { ...item, status: turn.status } : item;
       });
     }
@@ -140,38 +206,79 @@ export const useChatStore = defineStore("chat", () => {
 
   // Following an offscreen run after a reload needs only the sidebar status.
   // A normal live channel refreshes it on completion without polling.
-  watch([recents, () => current.value?.id], ([chats, id], _, onCleanup) => {
-    if (!chats.some((c) => c.id !== id && running(c.status) && !live.has(c.id))) return;
-    const timer = setTimeout(() => {
-      void refresh().catch(() => (error.value = "Couldn’t refresh chat activity."));
-    }, 1000);
-    onCleanup(() => clearTimeout(timer));
+  // Subscribe to a stable delay, never the whole snapshot. A stream of
+  // active-turn checkpoints must not keep resetting the sidebar timer.
+  const activityDelay = computed(() => {
+    const id = current.value?.id;
+    if (recents.value.some((c) => c.activity && running(c.status))) return 400;
+    return recents.value.some((c) => c.id !== id && running(c.status) && !live.has(c.id))
+      ? 1000
+      : 0;
+  });
+  watch(activityDelay, (delay, _, onCleanup) => {
+    if (!delay) return;
+    let stopped = false;
+    let timer = setTimeout(tick, delay);
+    async function tick() {
+      try {
+        await refresh();
+      } catch {
+        error.value = "Couldn’t refresh chat activity.";
+      }
+      if (!stopped) timer = setTimeout(tick, delay);
+    }
+    onCleanup(() => {
+      stopped = true;
+      clearTimeout(timer);
+    });
   });
 
   function followActive() {
     clearTimeout(poll);
-    if (active.value && current.value && !live.has(current.value.id)) {
+    const toolRun = last.value?.activity || last.value?.budget;
+    if (active.value && current.value && (toolRun || !live.has(current.value.id))) {
       const owner = session.value;
-      poll = setTimeout(async () => {
-        await readSnapshot(owner);
-        if (session.value === owner) followActive();
-      }, 500);
+      poll = setTimeout(
+        async () => {
+          await readSnapshot(owner);
+          if (session.value === owner) followActive();
+        },
+        toolRun ? 300 : 500,
+      );
     }
   }
 
   async function readSnapshot({ state }: ChatSession, afterRejection = false) {
     if (!state.chat) return;
+    const run = state.chat.turns.slice(-1)[0]?.runId;
     try {
       const snapshot = await api.loadChat(state.chat.id);
+      const turn = state.chat?.turns.slice(-1)[0];
+      // A final command result can win the race against a checkpoint.
+      if (turn?.runId !== run || !running(turn?.status)) return;
       const status = snapshot.turns.slice(-1)[0]?.status;
       if (afterRejection && running(status)) {
         state.recoveryError = "The response is still pending. Reopen UAW to recover the chat.";
         return;
       }
       state.chat = snapshot;
+      if (state.error === RETRY_ACTIVITY) state.error = "";
       state.recoveryError = "";
-      if (!running(status)) void refresh().catch((e) => (state.error = message(e)));
+      if (!running(status)) {
+        // A terminal checkpoint can beat the IPC reply. Retire this channel
+        // before the user starts a new run or switches variants.
+        if (!afterRejection && live.get(snapshot.id)?.owner.state === state)
+          live.delete(snapshot.id);
+        void refresh().catch((e) => (state.error = message(e)));
+      }
     } catch {
+      const turn = state.chat?.turns.slice(-1)[0];
+      if (turn?.runId !== run || !running(turn?.status)) return;
+      if (!afterRejection && (turn?.activity || turn?.budget)) {
+        // A transient read failure must never hide Stop on a live tool run.
+        state.error = RETRY_ACTIVITY;
+        return;
+      }
       state.recoveryError =
         "Couldn’t verify the saved reply. Check your storage and reload this chat.";
     }
@@ -186,7 +293,7 @@ export const useChatStore = defineStore("chat", () => {
 
   async function restore(id?: string, runId?: string) {
     const previous = session.value;
-    const cached = id && (live.get(id) ?? edits.get(id));
+    const cached = id && (live.get(id)?.owner ?? edits.get(id));
     const next =
       cached ||
       (id ? chatSession(await api.loadChat(id)) : chatSession(null, await api.newDraft()));
@@ -209,6 +316,7 @@ export const useChatStore = defineStore("chat", () => {
           )?.key ?? "")
         : previous.state.selection || (models.value.length === 1 ? models.value[0].key : "");
     }
+    next.state.limits ??= choices.value.get(id ?? null)?.options.limits;
     session.value = next;
     reasoning.value = null;
     followActive();
@@ -245,6 +353,13 @@ export const useChatStore = defineStore("chat", () => {
     let created: string | undefined;
     await transition(async () => {
       const id = await createChat(projectId, temporary, adoptDraft);
+      // Attaching the first file gives the scratch draft a durable chat ID.
+      // Move its run settings with it, including any required spending cap.
+      const scratch = adoptDraft && choices.value.get(null);
+      if (scratch) {
+        choices.value.set(id, scratch);
+        choices.value.delete(null);
+      }
       await navigate(id);
       created = id;
     });
@@ -270,6 +385,7 @@ export const useChatStore = defineStore("chat", () => {
       await api.updateChat(id, change);
       if (change.kind === "delete") {
         edits.delete(id);
+        choices.value.delete(id);
         if (current.value?.id === id) await restore();
       }
       await refresh();
@@ -320,11 +436,15 @@ export const useChatStore = defineStore("chat", () => {
     const source = session.value;
     const owner = input.chatId ? source : chatSession();
     owner.state.selection = selection.value;
+    // Consecutive sends can share a chat session, but never a channel.
+    const channel = { owner };
+    const currentChannel = () => owner.state.chat && live.get(owner.state.chat.id) === channel;
     let accepted = false;
     let started: () => void;
     const ready = new Promise<void>((resolve) => (started = resolve));
 
     function receive(update: Update) {
+      if (accepted && !currentChannel()) return;
       const { state } = owner;
       if ("runId" in update) {
         const chat = state.chat;
@@ -340,9 +460,13 @@ export const useChatStore = defineStore("chat", () => {
         return;
       }
       state.chat = update;
+      if (state.error === RETRY_ACTIVITY) state.error = "";
       if (accepted) return;
       accepted = true;
-      live.set(update.id, owner);
+      choices.value.delete(source.state.chat?.id ?? null);
+      // A retry or edit can leave an independent unsent draft in this chat.
+      if (!source.state.text || (!retry && !source.state.editing)) source.state.limits = undefined;
+      live.set(update.id, channel);
       if (!retry) {
         if (source.state.editing) cancelEdit();
         else {
@@ -351,6 +475,7 @@ export const useChatStore = defineStore("chat", () => {
         }
       }
       session.value = owner;
+      if (input.tools) followActive();
       if (input.chatId && excluded.length) void library.refresh();
       if (running(update.turns.slice(-1)[0]?.status))
         void refresh().catch((e) => (state.error = message(e)));
@@ -362,11 +487,15 @@ export const useChatStore = defineStore("chat", () => {
         receive(await api.sendChat(input, review, excluded, receive));
         void refresh().catch((e) => (owner.state.error = message(e)));
       } catch (e) {
-        if (accepted) await readSnapshot(owner, true);
+        if (accepted) {
+          if (!currentChannel()) return;
+          await readSnapshot(owner, true);
+          if (!currentChannel()) return;
+        }
         const target = accepted ? owner : source;
         if (!target.state.recoveryError) target.state.error = message(e);
       } finally {
-        if (accepted) live.delete(owner.state.chat!.id);
+        if (currentChannel()) live.delete(owner.state.chat!.id);
         started();
       }
     }
@@ -375,7 +504,7 @@ export const useChatStore = defineStore("chat", () => {
   }
 
   function request(retry?: Turn): Send | undefined {
-    if (!selected.value) return;
+    if (!selected.value || toolWarning.value) return;
     const { account, model } = selected.value;
     return {
       chatId: current.value?.id ?? null,
@@ -386,6 +515,7 @@ export const useChatStore = defineStore("chat", () => {
       revision: account.revision,
       model,
       reasoning: reasoning.value,
+      ...(toolChoice.value && { tools: toolChoice.value.options }),
       reviewDraft: !retry && reviewDraft.value,
     };
   }
@@ -405,23 +535,28 @@ export const useChatStore = defineStore("chat", () => {
     if (!pending.value) return;
     const { input, review, retry } = pending.value;
     pending.value = null;
-    return transition(() =>
-      fresh
-        ? send(
-            {
-              ...input,
-              fresh: true,
-              freshFrom: input.chatId,
-              preserveDraft: Boolean(input.replace),
-              chatId: null,
-              head: null,
-              replace: null,
-              reviewDraft: false,
-            },
-            retry,
-          )
-        : send(input, retry, review, excluded),
-    );
+    return transition(async () => {
+      if (!fresh) return send(input, retry, review, excluded);
+      const clean: Send = {
+        ...input,
+        fresh: true,
+        freshFrom: input.chatId,
+        preserveDraft: Boolean(input.replace),
+        chatId: null,
+        head: null,
+        replace: null,
+        reviewDraft: false,
+      };
+      if (input.tools) {
+        clean.tools = limitsOnly(input.tools.limits);
+        const check = await api.prepareChat(clean);
+        if (check) {
+          pending.value = { input: clean, review: check, retry };
+          return;
+        }
+      }
+      await send(clean, retry);
+    });
   }
 
   async function stop() {
@@ -457,6 +592,10 @@ export const useChatStore = defineStore("chat", () => {
     models,
     selection,
     selected,
+    toolChoice,
+    clearTools,
+    invalidateTools,
+    toolWarning,
     efforts,
     reasoning,
     initialize,

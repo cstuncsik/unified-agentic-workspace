@@ -1,3 +1,4 @@
+import type { Action, Activity, Budget, RunOptions, ToolReview } from "./tools";
 import type { Provider } from "../stores/providers";
 
 export interface Usage {
@@ -21,6 +22,11 @@ interface Destination {
 }
 
 export interface Turn extends Destination {
+  parentRunId?: string | null;
+  parentChatId?: string | null;
+  budget?: Budget | null;
+  calls?: Action[];
+  activity?: Activity | null;
   sources: { label: string; kind: string; version: number }[];
   inherited: boolean;
   promptOnly: boolean;
@@ -49,6 +55,7 @@ export interface Chat {
 }
 
 export interface RecentChat {
+  activity?: Activity | null;
   projectId: string | null;
   temporary: boolean;
   id: string;
@@ -75,6 +82,7 @@ export type ChatChange =
   | { kind: "delete" };
 
 export interface Send {
+  tools?: RunOptions;
   preserveDraft?: boolean;
   fresh?: boolean;
   freshFrom?: string | null;
@@ -94,7 +102,7 @@ export interface ContextPart {
   role: "user" | "assistant" | "system";
   content: string;
   version: number;
-  kind: "history" | "instructions" | "memory" | "file" | "passage";
+  kind: "history" | "instructions" | "memory" | "file" | "passage" | "tool";
   label: string;
   bytes: number;
   image: string | null;
@@ -103,6 +111,7 @@ export interface ContextPart {
 }
 
 export interface Review extends Destination {
+  tools?: ToolReview | null;
   projectName: string | null;
   history: ContextPart[];
   bytes: number;

@@ -26,7 +26,8 @@ watch(
       return;
     }
     if (!input) {
-      status.value = "Choose a model to preview the request and context limits.";
+      status.value =
+        chat.toolWarning || "Choose a model to preview the request and context limits.";
       return;
     }
     status.value = "Checking context…";

@@ -1,10 +1,14 @@
 import type { RecentChat, Turn } from "../types/chat";
 
+import type { Activity } from "../types/tools";
+
+export type State = Turn["status"] | Activity;
+
 export interface ChatRow {
   chat: RecentChat;
   depth: number;
   branch: boolean;
-  activity: Turn["status"][];
+  activity: State[];
 }
 
 export function shortcut(chat: RecentChat): ChatRow {
@@ -12,7 +16,11 @@ export function shortcut(chat: RecentChat): ChatRow {
     chat,
     depth: 0,
     branch: false,
-    activity: chat.status && chat.status !== "completed" ? [chat.status] : [],
+    activity: chat.activity
+      ? [chat.activity]
+      : chat.status && chat.status !== "completed"
+        ? [chat.status]
+        : [],
   };
 }
 
@@ -47,7 +55,7 @@ export function visibleTree(recents: RecentChat[], byId: Map<string, RecentChat>
     const branch = children.get(chat.id) ?? [];
     const row = hiddenBy ?? { ...shortcut(chat), depth, branch: branch.length > 0 };
     if (!hiddenBy) rows.push(row);
-    else if (chat.status) hiddenBy.activity.push(chat.status);
+    else if (chat.status) hiddenBy.activity.push(chat.activity ?? chat.status);
     for (let i = branch.length - 1; i >= 0; i--) {
       stack.push({
         chat: branch[i],

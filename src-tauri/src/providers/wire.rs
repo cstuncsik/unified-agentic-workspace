@@ -1,4 +1,4 @@
-use super::{Message, Provider, Usage};
+use super::{Message, Provider, Tools, Usage};
 use serde_json::{json, Value};
 
 // Never forward local part identifiers, source metadata, or a remote URL.
@@ -88,6 +88,93 @@ pub(super) fn payload(
     Ok((path, body))
 }
 
+/// Reconstruct call/result pairs with request-local IDs. External data stays
+/// in result blocks, never in the system prompt or an assistant instruction.
+pub(super) fn add_tools(
+    body: &mut Value,
+    provider: Provider,
+    tools: Tools<'_>,
+) -> Result<(), String> {
+    if !tools.definitions.is_empty() {
+        body["tools"] = tools
+            .definitions
+            .iter()
+            .map(|tool| match provider {
+                Provider::Anthropic => json!({
+                    "name":tool.name, "description":tool.description, "input_schema":tool.schema,
+                }),
+                // Opt out of automatic schema rewriting. The engine validates
+                // against exactly the schema the user enabled, including optional fields.
+                Provider::OpenAi => json!({
+                    "type":"function", "name":tool.name, "description":tool.description,
+                    "parameters":tool.schema, "strict":false,
+                }),
+                _ => json!({"type":"function","function":{
+                    "name":tool.name, "description":tool.description, "parameters":tool.schema,
+                }}),
+            })
+            .collect();
+    }
+    let field = if provider == Provider::OpenAi {
+        "input"
+    } else {
+        "messages"
+    };
+    let history = body[field].as_array_mut().ok_or(MALFORMED)?;
+    for (turn, round) in tools.rounds.iter().enumerate() {
+        if round.pairs.is_empty() {
+            return Err("Cannot continue a tool turn without its results.".into());
+        }
+        let mut calls = Vec::new();
+        let mut results = Vec::new();
+        if !round.text.is_empty() {
+            match provider {
+                Provider::OpenAi => history.push(json!({"role":"assistant","content":round.text})),
+                Provider::Anthropic => calls.push(json!({"type":"text","text":round.text})),
+                _ => {}
+            }
+        }
+        for (index, (call, result)) in round.pairs.iter().enumerate() {
+            let id = format!("call_{turn}_{index}");
+            match provider {
+                Provider::Anthropic => {
+                    calls.push(
+                        json!({"type":"tool_use","id":id,"name":call.name,"input":call.arguments}),
+                    );
+                    results.push(json!({"type":"tool_result","tool_use_id":id,"content":result}));
+                }
+                Provider::OpenAi => {
+                    calls.push(json!({"type":"function_call","call_id":id,"name":call.name,
+                        "arguments":call.arguments.to_string()}));
+                    results
+                        .push(json!({"type":"function_call_output","call_id":id,"output":result}));
+                }
+                _ => {
+                    calls.push(json!({"type":"function","id":id,"function":{
+                        "name":call.name,"arguments":call.arguments.to_string(),
+                    }}));
+                    results.push(json!({"role":"tool","tool_call_id":id,"content":result}));
+                }
+            }
+        }
+        match provider {
+            Provider::Anthropic => {
+                history.push(json!({"role":"assistant","content":calls}));
+                history.push(json!({"role":"user","content":results}));
+            }
+            Provider::OpenAi => {
+                history.extend(calls);
+                history.extend(results);
+            }
+            _ => {
+                history.push(json!({"role":"assistant","content":round.text,"tool_calls":calls}));
+                history.extend(results);
+            }
+        }
+    }
+    Ok(())
+}
+
 const TRUNCATED: &str = "The model reached its token limit. Try a shorter request.";
 const FAILED: &str = "The provider stopped the stream. Check model access and server availability.";
 const MALFORMED: &str = "The provider sent an invalid stream. Check the endpoint and API format.";
@@ -101,6 +188,9 @@ pub(super) struct Event<'a> {
 }
 
 pub(super) fn parse(provider: Provider, data: &Value) -> Result<Event<'_>, String> {
+    if !data.is_object() {
+        return Err(MALFORMED.into());
+    }
     let kind = data["type"].as_str().unwrap_or_default();
     if !data["error"].is_null() || kind == "error" {
         return Err(FAILED.into());
@@ -124,7 +214,7 @@ pub(super) fn parse(provider: Provider, data: &Value) -> Result<Event<'_>, Strin
                 event.usage.output = data["usage"]["output_tokens"].as_u64();
                 event.error = match data["delta"]["stop_reason"].as_str() {
                     Some("max_tokens" | "model_context_window_exceeded") => Some(TRUNCATED),
-                    Some("tool_use" | "pause_turn") => Some(FAILED),
+                    Some("pause_turn") => Some(FAILED),
                     _ => None,
                 };
             }
@@ -140,7 +230,11 @@ pub(super) fn parse(provider: Provider, data: &Value) -> Result<Event<'_>, Strin
                 event.usage.input = response["usage"]["input_tokens"].as_u64();
                 event.usage.output = response["usage"]["output_tokens"].as_u64();
                 event.complete = kind == "response.completed";
-                if !event.complete {
+                if !event.complete
+                    || !response["error"].is_null()
+                    || !response["incomplete_details"].is_null()
+                    || (!response["status"].is_null() && response["status"] != "completed")
+                {
                     event.error = Some(
                         if response["incomplete_details"]["reason"] == "max_output_tokens" {
                             TRUNCATED
@@ -159,7 +253,7 @@ pub(super) fn parse(provider: Provider, data: &Value) -> Result<Event<'_>, Strin
             event.usage.output = data["usage"]["completion_tokens"].as_u64();
             event.error = match choice["finish_reason"].as_str() {
                 Some("length") => Some(TRUNCATED),
-                Some("content_filter" | "tool_calls" | "function_call" | "error") => Some(FAILED),
+                Some("content_filter" | "function_call" | "error") => Some(FAILED),
                 _ => None,
             };
             // [DONE] follows finish_reason and the optional usage chunk.

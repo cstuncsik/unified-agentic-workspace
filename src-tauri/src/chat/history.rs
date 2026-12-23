@@ -184,6 +184,7 @@ impl Engine {
                 "user" => {
                     last.prompt_only = true;
                     last.text.clear();
+                    last.calls.clear();
                     last.reply_excluded = false;
                     last.status = "completed".into();
                     last.error = None;
@@ -223,8 +224,8 @@ impl Engine {
 fn snapshot(db: &Connection, id: &str, turns: &[Turn]) -> rusqlite::Result<()> {
     let mut insert = db.prepare(
         "INSERT INTO fork_turns(conversation_id,position,source_run,destination,
-            prompt,reply,status,error,usage,prompt_only,prompt_excluded,reply_excluded,sources)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            prompt,reply,status,error,usage,prompt_only,prompt_excluded,reply_excluded,sources,calls)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
     )?;
     for (position, t) in turns.iter().enumerate() {
         insert.execute(params![
@@ -241,6 +242,7 @@ fn snapshot(db: &Connection, id: &str, turns: &[Turn]) -> rusqlite::Result<()> {
             t.prompt_excluded,
             t.reply_excluded,
             store::json(&t.sources)?,
+            store::json(&t.calls)?,
         ])?;
     }
     Ok(())

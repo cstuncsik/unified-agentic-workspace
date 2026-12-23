@@ -1,6 +1,6 @@
 # UAW · Unified Agentic Workspace
 
-**0.5 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_5.md)
+**0.6 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_6.md)
 
 UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, LM Studio and custom OpenAI-compatible servers. Open the app without a provider key, repository, Git, Node or agent CLI. Type a draft locally or resume a saved chat from Recents.
 
@@ -24,13 +24,27 @@ Expand a reply’s token count for the input, output and dated cost estimate. Ch
 
 Files are imported copies. Use **Replace** to update one. Replacement and removal retire the previous passages immediately, even if extraction fails. Earlier replies can still quote those passages. Sent chat attachments stay on disk while referenced by a message or fork. Deleting a source chat leaves its forks intact.
 
+## Use tools and delegate research
+
+Tools start off. Open **Settings → Tools → Add connection** to configure search or an MCP server. Ordinary chat and local file and history search need no connection here.
+
+- **Web search** supports a SearXNG `/search` endpoint with JSON enabled or Brave Search with a subscription key. Each query goes to the selected service after review, even when the model is local. Results include links to the original pages. Opening a link visits that site in your browser.
+- **MCP over Streamable HTTP** accepts an HTTPS endpoint or loopback HTTP and an optional bearer token. Use the keychain field for credentials. Interactive sign-in is unavailable.
+- **Local stdio** takes an absolute executable path, one literal argument per line and explicit environment variables. Map a secret to a named variable separately. Only trust programs and arguments you have checked. Testing starts the program with your OS permissions. UAW checks the executable and file arguments before subsequent launches. It cannot sandbox a server or verify all its dependencies.
+
+Choose **Test & discover** on an MCP connection. Select a project or standalone chats. Each tool starts **Off**. **Ask every time** lets you inspect the actual arguments before dispatch. **Read-only** allows automatic inspection only when you trust the server's read-only declaration. **Preapproved** takes an exact JSON object and asks for other inputs. Changing a connection or its discovered definitions clears its grants.
+
+Open **Tools and limits** in the composer for the next message. Select search, enabled MCP tools or **Allow delegation**. Review the destination and content. Each delegated task needs approval for its goal, selected text, account, model and subset of tools. Returning findings across accounts or endpoints also needs review. Open a child from the activity tree to inspect its work or stop it and its active descendants. Independent chats and sibling tasks can continue.
+
+Time, model requests, concurrency, child count and depth are shared across the run. A hard USD cap is available for `gpt-4o-mini` at the standard OpenAI endpoint with search and MCP off. UAW reserves a full request before sending. See the [pricing assumptions and limits](docs/v1/VERIFICATION_0_6.md#shared-limits). Stopping cannot undo work already dispatched. Check any uncertain outcome at the destination before retrying.
+
 ## Find and branch conversations
 
 Use **Search chats** to find a title or message, including archived chats and earlier variants. Opening a match reveals the path in Recents. Select an ancestor in the header to go back. On long paths, the ellipsis opens the full list.
 
 - Open a chat’s **…** menu to rename, star, archive, restore or delete it. Titles come from the first prompt on this device. Starring adds a shortcut. Archiving hides just that chat. Delete detaches its children and keeps copies in forks and other drafts.
 - Choose **New child chat** for a separate history. Use the fork icon beside a prompt or reply to copy the visible history through that exact message. Inherited text is read-only and prior exclusions still apply.
-- Switch chats while a response runs. A collapsed branch shows activity. **Stop response** affects only the open chat. Use **Return to parent** on a child reply to append that text to the parent’s draft. Sending requires review.
+- Switch chats while a response runs. A collapsed branch shows activity. **Stop response** stops the selected run and work it delegated. Manually created children stay independent. Use **Return to parent** on a child reply to append that text to the parent’s draft. Sending requires review.
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
@@ -48,7 +62,7 @@ Use **Search chats** to find a title or message, including archived chats and ea
 
 UAW creates `v1/` under the OS app-data directory for `io.n8n.uaw`. The shell starts fresh and leaves 0.1 data in place. The [engine](src-tauri/src/engine.rs) resolves `chat.sqlite`, `config.json`, attachments, transcripts and worktrees there. The [chat migrations](src-tauri/src/db/chat/) have their own history. Credentials have a separate `io.n8n.uaw.v1` service name. No keychain access is needed to start the shell.
 
-SQLite stores chats, drafts, fork snapshots, partial output, prompts, memories, file bytes and the local full-text index without application-level encryption. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing an endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
+SQLite stores chats, drafts, fork snapshots, partial output, prompts, memories, file bytes, the local full-text index, connection settings, permission rules and tool history without application-level encryption. Keep private values out of arguments and ordinary environment variables. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing a model endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
 
 Appearance applies immediately. **Save changes** writes executable paths, one argument per line and terminal font size. Saving preserves hand-edited `terminal.theme` colors and unknown fields. The old configuration remains separate.
 

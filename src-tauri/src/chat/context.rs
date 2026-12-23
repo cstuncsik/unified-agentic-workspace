@@ -22,6 +22,7 @@ enum Kind {
     Memory,
     File,
     Passage,
+    Tool,
 }
 
 // Durable metadata identifies the exact version and excerpt without
@@ -59,7 +60,7 @@ impl Part {
         content: String,
     ) -> Self {
         let id = match kind {
-            Kind::History => source_id.clone(),
+            Kind::History | Kind::Tool => source_id.clone(),
             Kind::Memory => format!("memory/{source_id}"),
             Kind::Instructions => format!("instructions/{source_id}"),
             Kind::File | Kind::Passage => format!("file/{source_id}"),
@@ -95,6 +96,7 @@ impl Part {
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Review {
+    pub(super) tools: Option<super::tools::Catalog>,
     #[serde(flatten)]
     pub(super) destination: Destination,
     chat_id: Option<String>,
@@ -116,7 +118,9 @@ pub struct Review {
 
 impl Review {
     fn measure(&mut self) {
-        self.bytes = self.prompt.len() + self.history.iter().map(|p| p.bytes).sum::<usize>();
+        self.bytes = self.tools.as_ref().map_or(0, |t| t.bytes())
+            + self.prompt.len()
+            + self.history.iter().map(|p| p.bytes).sum::<usize>();
         self.image_bytes = self.history.iter().map(|p| p.image_bytes).sum();
     }
 
@@ -287,6 +291,18 @@ impl Review {
                     self.excluded.push(label);
                 }
             }
+            for call in &turn.calls {
+                if let Some(pair) = call.portable() {
+                    self.history.push(Part::text(
+                        Kind::Tool,
+                        format!("tool/{}", call.proposal.id),
+                        1,
+                        format!("Turn {} · {}", index + 1, call.proposal.label),
+                        "user",
+                        pair,
+                    ));
+                }
+            }
         }
         if ids.is_some_and(|mut ids| ids.next().is_some()) {
             return Err(STALE.into());
@@ -336,6 +352,7 @@ impl Plan {
             return Err("This model does not support the selected reasoning effort.".into());
         }
         let mut review = Review {
+            tools: None,
             destination: Destination {
                 account_id: account.id.clone(),
                 account_name: account.name.clone(),
@@ -392,8 +409,23 @@ impl Plan {
             review.apply_exclusions(db)?;
             scope.temporary
         };
+        review.tools = input
+            .tools
+            .as_ref()
+            .map(|opts| {
+                opts.catalog(
+                    db,
+                    &account,
+                    &input.model,
+                    review.project_id.clone(),
+                    review.membership_revision,
+                    input.fresh || input.fresh_from.is_some(),
+                )
+            })
+            .transpose()?;
         review.measure();
-        let confirm = needs_review
+        let confirm = review.tools.is_some()
+            || needs_review
             || changed
             || review.bytes > LIMIT
             || review
