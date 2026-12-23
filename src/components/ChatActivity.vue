@@ -8,6 +8,7 @@ const labels = {
   approval: "awaiting approval",
   running: "running",
   waiting: "waiting",
+  writer: "waiting for checkout",
   streaming: "responding",
   pending: "waiting",
   failed: "failed",
@@ -26,7 +27,7 @@ const label = computed(() =>
 const live = computed(
   () =>
     props.states.filter((status) =>
-      ["pending", "streaming", "waiting", "approval", "running"].includes(status),
+      ["pending", "streaming", "waiting", "writer", "approval", "running"].includes(status),
     ).length,
 );
 const first = computed(() => counts.value[0]);
@@ -42,7 +43,7 @@ const first = computed(() => counts.value[0]);
     :data-status="first.status"
   >
     <ShieldQuestion v-if="first.status === 'approval'" :size="16" />
-    <Timer v-else-if="first.status === 'waiting'" :size="14" />
+    <Timer v-else-if="first.status === 'waiting' || first.status === 'writer'" :size="14" />
     <Check v-else-if="first.status === 'completed'" :size="14" />
     <CircleAlert v-else-if="first.status === 'failed'" :size="14" />
     <Pause v-else-if="first.status === 'interrupted'" :size="13" />

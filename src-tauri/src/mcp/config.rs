@@ -28,6 +28,23 @@ pub(super) fn bidi(c: char) -> bool {
     matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{206f}')
 }
 
+pub(crate) fn validate_agent_args(bin: Option<&str>, args: &[String]) -> Result<(), String> {
+    if bin
+        .into_iter()
+        .chain(args.iter().map(String::as_str))
+        .any(|value| {
+            value.chars().any(control)
+                || SECRET_NAME.is_match(value.trim())
+                || CREDENTIAL_TEXT.is_match(value)
+        })
+    {
+        return Err(
+            "Remove credentials and hidden control characters from the agent settings.".into(),
+        );
+    }
+    Ok(())
+}
+
 fn control(c: char) -> bool {
     c.is_control() || bidi(c)
 }
@@ -48,6 +65,54 @@ fn env_name(name: &str) -> bool {
         && name.len() <= 128
         && !name.as_bytes()[0].is_ascii_digit()
         && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+}
+
+// Keep the historical MCP digest stable while letting commands and agents
+// bind literal file arguments relative to their actual working directory.
+pub(crate) fn hash_launch(
+    hash: &mut Sha256,
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+) -> Result<(), String> {
+    let mut remaining = 512 * 1024 * 1024;
+    for name in std::iter::once(program).chain(args.iter().map(String::as_str)) {
+        let path = cwd.join(name);
+        let meta = match path.metadata() {
+            Ok(meta) if meta.is_file() => meta,
+            _ if name != program => continue,
+            _ => return Err(UNREADABLE.to_owned()),
+        };
+        if meta.len() > remaining {
+            return Err("Local MCP files exceed 512 MiB.".into());
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let mut file = options.open(&path).map_err(|_| UNREADABLE)?;
+        hash.update(
+            path.canonicalize()
+                .map_err(|_| UNREADABLE)?
+                .as_os_str()
+                .as_encoded_bytes(),
+        );
+        hash.update(meta.len().to_le_bytes());
+        if std::io::copy(
+            &mut std::io::Read::take(&mut file, meta.len() + 1),
+            &mut *hash,
+        )
+        .map_err(|_| UNREADABLE)?
+            != meta.len()
+        {
+            return Err(UNREADABLE.into());
+        }
+        remaining -= meta.len();
+    }
+    Ok(())
 }
 
 impl Server {
@@ -169,44 +234,8 @@ impl Server {
         let mut hash = Sha256::new();
         hash.update(serde_json::to_vec(self).map_err(|_| UNREADABLE)?);
         if self.stdio() {
-            let mut remaining = 512 * 1024 * 1024;
             let cwd = Path::new(&self.endpoint).parent().ok_or(UNREADABLE)?;
-            for name in std::iter::once(&self.endpoint).chain(&self.args) {
-                let path = cwd.join(name);
-                let meta = match path.metadata() {
-                    Ok(meta) if meta.is_file() => meta,
-                    _ if name != &self.endpoint => continue,
-                    _ => return Err(UNREADABLE.to_owned()),
-                };
-                if meta.len() > remaining {
-                    return Err("Local MCP files exceed 512 MiB.".into());
-                }
-                let mut options = std::fs::OpenOptions::new();
-                options.read(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.custom_flags(libc::O_NONBLOCK);
-                }
-                let mut file = options.open(&path).map_err(|_| UNREADABLE)?;
-                hash.update(
-                    path.canonicalize()
-                        .map_err(|_| UNREADABLE)?
-                        .as_os_str()
-                        .as_encoded_bytes(),
-                );
-                hash.update(meta.len().to_le_bytes());
-                if std::io::copy(
-                    &mut std::io::Read::take(&mut file, meta.len() + 1),
-                    &mut hash,
-                )
-                .map_err(|_| UNREADABLE)?
-                    != meta.len()
-                {
-                    return Err(UNREADABLE.into());
-                }
-                remaining -= meta.len();
-            }
+            hash_launch(&mut hash, &self.endpoint, &self.args, cwd)?;
         }
         Ok(super::Discovery {
             launch: format!("{:x}", hash.finalize()),
@@ -227,7 +256,7 @@ impl Server {
     }
 }
 
-pub(super) fn redacted(mut text: String, key: Option<&str>, session: Option<&str>) -> String {
+pub(crate) fn redacted(mut text: String, key: Option<&str>, session: Option<&str>) -> String {
     for secret in [key, session].into_iter().flatten() {
         if secret.contains(['"', '\\']) {
             let escaped = secret.replace('\\', "\\\\").replace('"', "\\\"");

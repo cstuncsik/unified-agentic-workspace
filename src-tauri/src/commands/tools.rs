@@ -56,3 +56,24 @@ pub async fn open_source(url: String) -> Result<(), String> {
 pub fn stop_integration_test(engine: State<'_, Engine>, id: String) -> Result<(), String> {
     engine.stop_integration_test(&id)
 }
+
+#[tauri::command]
+pub fn coding_policy(
+    engine: State<'_, Engine>,
+    project: String,
+    mode: Option<String>,
+) -> Result<String, String> {
+    let db = engine.connection()?;
+    let error = "Could not load the project's coding permissions.";
+    if let Some(mode) = mode {
+        db.execute(
+            "UPDATE projects SET coding=?2 WHERE id=?1",
+            rusqlite::params![project, mode],
+        )
+        .map_err(|_| error)?;
+    }
+    db.query_row("SELECT coding FROM projects WHERE id=?1", [project], |r| {
+        r.get(0)
+    })
+    .map_err(|_| error.into())
+}

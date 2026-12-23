@@ -37,7 +37,7 @@ const toolsOpen = ref(false);
 const { confirm } = useConfirm();
 const hasTools = computed(() => {
   const options = chat.toolChoice?.options;
-  return Boolean(options?.searchId || options?.mcp || options?.delegate);
+  return Boolean(options?.searchId || options?.mcp || options?.delegate || options?.coding);
 });
 const clearLabel = computed(() =>
   hasTools.value ? "Turn off tools and keep limits" : "Remove limits",
@@ -61,6 +61,7 @@ const setup = computed(() => {
   return [
     choice.search && "Search via " + choice.search,
     mcp && "MCP",
+    choice.options.coding && "Git · " + choice.options.coding.mode,
     delegate && "Delegation",
     limits.seconds + "s",
     limits.requests + " requests",

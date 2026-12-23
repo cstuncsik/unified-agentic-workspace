@@ -15,13 +15,14 @@ fn decode<T: DeserializeOwned>(row: &Row, col: &str) -> Result<T> {
 
 pub fn list(db: &Connection) -> Result<Vec<Summary>> {
     let mut q = db.prepare(
-        "SELECT c.id,c.title,c.project_id,c.temporary,c.parent_id,c.relation,c.fork_point,c.starred,c.archived,c.expanded,
+        "SELECT c.id,c.title,c.checkout_id,c.project_id,c.temporary,c.parent_id,c.relation,c.fork_point,c.starred,c.archived,c.expanded,
                 r.status,r.activity,p.selected_chat IS c.id AS selected
          FROM conversations c CROSS JOIN local_profile p LEFT JOIN runs r ON c.head=r.id
          ORDER BY c.updated_at DESC, c.rowid DESC",
     )?;
     let rows = q.query_map([], |row| {
         Ok(Summary {
+            checkout_id: row.get("checkout_id")?,
             activity: row.get("activity")?,
             id: row.get("id")?,
             preview: row.get("title")?,

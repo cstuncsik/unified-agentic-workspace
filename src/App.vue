@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { Folder, PanelLeft, PanelRight, SquarePen, MessageCircleDashed } from "@lucide/vue";
+import {
+  GitBranch,
+  Folder,
+  PanelLeft,
+  PanelRight,
+  SquarePen,
+  MessageCircleDashed,
+} from "@lucide/vue";
 import { useChatStore } from "./stores/chat";
 import { useLibraryStore } from "./stores/library";
 import ProjectDialog from "./components/ProjectDialog.vue";
@@ -17,7 +24,20 @@ import { useConfirm } from "./composables/useConfirm";
 import { hint, shortcutFor } from "./shortcuts";
 
 const ChatTranscript = defineAsyncComponent(() => import("./components/ChatTranscript.vue"));
+import { useCheckouts } from "./stores/checkouts";
+const checkouts = useCheckouts();
 const chat = useChatStore();
+watch(
+  [() => chat.current?.id, () => chat.summary?.checkoutId],
+  ([id, checkout]) => checkouts.select(checkout && id ? id : null),
+  { immediate: true },
+);
+watch(
+  () => chat.active,
+  (active, previous) => {
+    if (!active && previous && checkouts.active) void checkouts.refresh();
+  },
+);
 const library = useLibraryStore();
 const { draft } = storeToRefs(chat);
 const providerSettings = ref(false);
@@ -71,6 +91,14 @@ async function toggleSidebar() {
   await nextTick();
   if (sidebarOpen.value) sidebar.value?.querySelector("button")?.focus();
   else expandButton.value?.focus();
+}
+
+async function openGit() {
+  if (!chat.current && !(await chat.create(null, false, true))) return;
+  if (sidebarDrawer.value) sidebarOpen.value = false;
+  detailsOpen.value = true;
+  await nextTick();
+  details.value?.git();
 }
 
 async function toggleDetails() {
@@ -236,6 +264,19 @@ onUnmounted(() => {
         </span>
         <ChatPath v-if="chat.current" :path="chat.path" @open="navigate" />
         <button
+          v-if="!chat.summary?.temporary"
+          class="re-button git"
+          data-variant="ghost"
+          aria-label="Open Git and agents"
+          :disabled="chat.busy && !chat.current"
+          :title="checkouts.active?.path ?? 'Attach a repository or use an installed coding agent'"
+          @click="openGit"
+        >
+          <GitBranch :size="16" /><span>{{
+            checkouts.active ? (checkouts.active.branch ?? "Detached") : "Git"
+          }}</span>
+        </button>
+        <button
           v-if="!detailsOpen"
           ref="detailsButton"
           class="re-button icon"
@@ -393,7 +434,25 @@ header {
     gap: 4px;
   }
 }
-header [aria-label="Open chat details"] {
+header .git {
+  margin-left: auto;
+  font-size: 12px;
+  min-width: 32px;
+  max-width: min(30%, 215px);
+  padding: 6px 9px;
+  color: var(--re-color-text-muted);
+}
+.git span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (width < 500px) {
+  .git span {
+    display: none;
+  }
+}
+header .temporary ~ [aria-label="Open chat details"] {
   margin-left: auto;
 }
 .conversation {

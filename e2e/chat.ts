@@ -20,7 +20,17 @@ export async function open(title: string) {
 }
 
 export async function action(title: string, name: string) {
-  await control("Actions for " + title).click();
+  // Inactive rows reveal their menu on hover or focus. Give it keyboard
+  // focus before clicking so WebKit never targets an invisible control.
+  const button = control("Actions for " + title);
+  await button.waitForExist();
+  await browser.execute((name: string) => {
+    const target = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button[aria-label]"),
+    ).find((b) => b.getAttribute("aria-label") === name);
+    target?.focus();
+  }, "Actions for " + title);
+  await button.click();
   await control("Chat actions")
     .$("button=" + name)
     .click();

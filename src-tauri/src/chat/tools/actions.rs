@@ -40,7 +40,7 @@ impl Action {
         if self.status != "completed" || p.name == "handoff" {
             return None;
         }
-        let arguments = if p.name == "delegate" {
+        let arguments = if p.name == "delegate" || super::native::handles(&p.name) {
             &p.arguments["request"]
         } else {
             &p.arguments
@@ -233,6 +233,8 @@ impl<T: Transport> Execution<'_, T> {
         }
         let result = if !catalog.authorized(&call) {
             self.blocked(&call, "Outside this run’s allowance").await?
+        } else if super::native::handles(&call.name) {
+            self.native(&call).await?
         } else if call.name == "delegate" {
             self.delegate(&call).await?
         } else {

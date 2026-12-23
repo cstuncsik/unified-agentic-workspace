@@ -1,9 +1,12 @@
 //! Desktop adapters. Legacy coding integrations stay outside the application boot path.
 mod accounts;
+mod agents;
 mod chat;
+mod checkouts;
 mod commands;
 mod db;
 pub mod engine;
+mod github;
 mod mcp;
 #[cfg(test)]
 #[allow(dead_code)]
@@ -25,6 +28,21 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            checkouts::workspace,
+            checkouts::change_checkout,
+            github::github_status,
+            github::connect_github,
+            github::disconnect_github,
+            github::refresh_github,
+            github::link_github,
+            github::open_github,
+            agents::inspect_agent,
+            agents::probe_agent,
+            agents::start_terminal,
+            agents::terminal_input,
+            agents::resize_terminal,
+            agents::stop_terminal,
+            commands::tools::coding_policy,
             commands::tools::list_integrations,
             commands::tools::save_integration,
             commands::tools::test_integration,
@@ -72,6 +90,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<Engine>().active.shutdown();
+                app.state::<Engine>().agents.shutdown();
             }
         });
 }

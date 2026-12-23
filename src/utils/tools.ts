@@ -20,6 +20,8 @@ export function delegated(call: Action) {
   if (call.name !== "delegate" || !call.canApprove) return;
   const args = call.arguments as {
     message: string;
+    checkout?: string;
+    agent?: { label: string; identity: string; program: string; args: string[] };
     request: { seconds: number; requests: number; goal: string };
     destinations: string[];
   };

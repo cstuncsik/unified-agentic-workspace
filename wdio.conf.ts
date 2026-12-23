@@ -79,6 +79,21 @@ export const config: WebdriverIO.Config = {
       UAW_KEYSTORE_DIR: path.join(base, "keystore"),
     };
 
+    if (specs.some((file) => file.endsWith("github.e2e.ts"))) env.UAW_TEST_GITHUB_PORT = "18793";
+    if (specs.some((file) => file.endsWith("coding.e2e.ts"))) {
+      fs.mkdirSync(path.join(base, "v1"), { recursive: true });
+      fs.writeFileSync(
+        path.join(base, "v1", "config.json"),
+        JSON.stringify({
+          agents: {
+            custom: {
+              bin: path.resolve(__dirname, "scripts/feasibility/agent-fixture.sh"),
+              args: [],
+            },
+          },
+        }),
+      );
+    }
     if (!windows && specs.some((file) => file.endsWith("chat.e2e.ts"))) {
       // Simulate available, logged-in CLIs. Even a version/login probe or
       // fallback after a rejected API key is a regression for ordinary chat.

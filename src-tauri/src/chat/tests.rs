@@ -389,5 +389,6 @@ mod history;
 
 mod library;
 
+mod coding;
 mod delegation;
 mod permissions;

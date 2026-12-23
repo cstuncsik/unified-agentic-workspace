@@ -7,6 +7,7 @@ mod process;
 pub(crate) mod tests;
 
 pub use config::Server;
+pub(crate) use config::{hash_launch, redacted, validate_agent_args};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

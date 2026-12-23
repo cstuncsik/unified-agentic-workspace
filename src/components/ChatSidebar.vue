@@ -22,6 +22,7 @@ import { hint } from "../shortcuts";
 import type { RecentChat, SearchHit } from "../types/chat";
 import { shortcut, visibleTree, type ChatRow } from "../utils/chatTree";
 import ChatActions from "./ChatActions.vue";
+import PullBadge from "./github/PullBadge.vue";
 import ChatActivity from "./ChatActivity.vue";
 
 const emit = defineEmits<{
@@ -371,6 +372,12 @@ function move(event: KeyboardEvent, row?: ChatRow) {
                   </small>
                 </span>
               </button>
+              <PullBadge
+                v-if="row.chat.checkoutId"
+                :key="row.chat.checkoutId"
+                :chat-id="row.chat.id"
+                :checkout-id="row.chat.checkoutId"
+              />
               <ChatActivity
                 v-if="row.activity.length"
                 :states="row.activity"
@@ -598,6 +605,7 @@ p {
     position: absolute;
     right: 4px;
     opacity: 0;
+    pointer-events: none;
   }
 }
 .search {
