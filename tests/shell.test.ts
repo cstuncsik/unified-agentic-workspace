@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App.vue";
 import { applyTheme, getStoredTheme } from "../src/theme";
 
+const emptyDraft = { text: "", selection: "", review: false };
 enableAutoUnmount(afterEach);
 
 beforeEach(() => {
@@ -28,7 +29,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", jsdom.window.localStorage);
   localStorage.clear();
   applyTheme("dark");
-  mockIPC(() => []);
+  mockIPC((cmd) => (cmd === "new_draft" ? emptyDraft : []));
 });
 
 afterEach(() => {
@@ -36,8 +37,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function launch() {
-  return mount(App, { attachTo: document.body, global: { plugins: [createPinia()] } });
+async function launch() {
+  const app = mount(App, { attachTo: document.body, global: { plugins: [createPinia()] } });
+  await flushPromises();
+  return app;
 }
 
 async function key(key: string, modifiers: KeyboardEventInit = { ctrlKey: true }) {
@@ -46,9 +49,9 @@ async function key(key: string, modifiers: KeyboardEventInit = { ctrlKey: true }
 }
 
 it("only reads local metadata on startup and ignores send until setup", async () => {
-  const ipc = vi.fn((_cmd: string) => []);
+  const ipc = vi.fn((cmd: string) => (cmd === "new_draft" ? emptyDraft : []));
   mockIPC(ipc);
-  const app = launch();
+  const app = await launch();
   const composer = app.get("textarea");
   await composer.setValue("First line\nsecond line");
   await composer.trigger("keydown.enter");
@@ -65,12 +68,17 @@ it("only reads local metadata on startup and ignores send until setup", async ()
   expect(app.find("#sidebar").exists()).toBe(false);
   expect((composer.element as HTMLTextAreaElement).value).toBe("First line\nsecond line");
   expect(app.get('[aria-label="Send message"]').attributes("disabled")).toBeDefined();
-  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(["list_chats", "list_accounts"]);
+  expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual([
+    "list_chats",
+    "list_accounts",
+    "new_draft",
+    "save_draft",
+  ]);
   expect(Object.keys(localStorage)).toEqual(["uaw.v1.theme"]);
 });
 
 it("uses the selected starter as an editable draft and asks before clearing it", async () => {
-  const app = launch();
+  const app = await launch();
   await app.get('[aria-label="Start a draft"] button').trigger("click");
   const input = app.get("textarea").element;
   expect(document.activeElement).toBe(input);
@@ -89,7 +97,7 @@ it("uses the selected starter as an editable draft and asks before clearing it",
 });
 
 it("supports keyboard resizing, including opposite edges and width limits", async () => {
-  const app = launch();
+  const app = await launch();
   await key(".");
   const left = app.get('[aria-label="Sidebar width"]');
   const right = app.get('[aria-label="Chat details width"]');
@@ -103,7 +111,7 @@ it("supports keyboard resizing, including opposite edges and width limits", asyn
 
 it("opens only one drawer at a time on small screens", async () => {
   vi.stubGlobal("innerWidth", 440);
-  const app = launch();
+  const app = await launch();
   expect(app.find("#sidebar").exists()).toBe(false);
   await key("b");
   expect(app.get("main").attributes("inert")).toBeDefined();
@@ -133,11 +141,12 @@ const config = {
 
 it("loads Settings on demand, blocks overlapping shortcuts and saves structured edits", async () => {
   const ipc = vi.fn(async (cmd: string) => {
+    if (cmd === "new_draft") return emptyDraft;
     if (cmd.startsWith("list_")) return [];
     return cmd === "get_config_for_edit" ? config : { fontSize: 18, theme: {} };
   });
   mockIPC(ipc);
-  const app = launch();
+  const app = await launch();
   expect(ipc.mock.calls.map(([cmd]) => cmd)).not.toContain("get_config_for_edit");
   ipc.mockClear();
   await key(",");
@@ -156,11 +165,12 @@ it("loads Settings on demand, blocks overlapping shortcuts and saves structured 
 
 it("retains edits on failed save and guards against closing a dirty dialog", async () => {
   mockIPC(async (cmd) => {
+    if (cmd === "new_draft") return emptyDraft;
     if (cmd.startsWith("list_")) return [];
     if (cmd === "save_config") throw "Could not write config";
     return config;
   });
-  const app = launch();
+  const app = await launch();
   await key(",");
   await app.get('[data-testid="bin-codex"]').setValue("local-tool");
   await app.get("form").trigger("submit");
@@ -175,10 +185,11 @@ it("retains edits on failed save and guards against closing a dirty dialog", asy
 
 it("keeps appearance usable without offering a destructive save when config loading fails", async () => {
   mockIPC(async (cmd) => {
+    if (cmd === "new_draft") return emptyDraft;
     if (cmd.startsWith("list_")) return [];
     throw new Error("unavailable");
   });
-  const app = launch();
+  const app = await launch();
   await key(",");
   expect(app.find("form").exists()).toBe(false);
   expect(app.get('[role="alert"]').text()).toContain("Couldn’t load");
@@ -188,7 +199,7 @@ it("keeps appearance usable without offering a destructive save when config load
 
 it("restores a usable sidebar when the two docked panes would crowd the composer", async () => {
   vi.stubGlobal("innerWidth", 900);
-  const app = launch();
+  const app = await launch();
   await key("b");
   await key(".");
   expect(app.find("aside.context").exists()).toBe(true);
@@ -206,5 +217,5 @@ it("keeps the shell usable when persistent webview storage is unavailable", asyn
   expect(getStoredTheme()).toBe("dark");
   applyTheme("light");
   expect(document.body.classList.contains("theme-renascent-light")).toBe(true);
-  expect(launch().get("textarea").isVisible()).toBe(true);
+  expect((await launch()).get("textarea").isVisible()).toBe(true);
 });

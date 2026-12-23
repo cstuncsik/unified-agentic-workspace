@@ -21,6 +21,10 @@ interface Destination {
 }
 
 export interface Turn extends Destination {
+  inherited: boolean;
+  promptOnly: boolean;
+  promptExcluded: boolean;
+  replyExcluded: boolean;
   runId: string;
   prompt: string;
   text: string;
@@ -30,8 +34,15 @@ export interface Turn extends Destination {
   usage: Usage;
 }
 
+export interface Draft {
+  text: string;
+  selection: string;
+  review: boolean;
+}
+
 export interface Chat {
   id: string;
+  draft: Draft;
   turns: Turn[];
   usage: Usage;
 }
@@ -39,9 +50,31 @@ export interface Chat {
 export interface RecentChat {
   id: string;
   preview: string;
+  parentId: string | null;
+  relation: "root" | "child" | "fork";
+  forkPoint: string | null;
+  starred: boolean;
+  archived: boolean;
+  expanded: boolean;
+  selected: boolean;
+  status: Turn["status"] | null;
 }
 
+export interface SearchHit {
+  id: string;
+  snippet: string;
+  runId: string | null;
+}
+
+export type ChatChange =
+  | { kind: "rename"; title: string }
+  | { kind: "star" | "archive" | "expand"; value: boolean }
+  | { kind: "delete" };
+
 export interface Send {
+  preserveDraft?: boolean;
+  freshFrom?: string | null;
+  reviewDraft: boolean;
   chatId: string | null;
   head: string | null;
   replace: string | null;

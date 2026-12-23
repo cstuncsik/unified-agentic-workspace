@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { Check, ChevronLeft, ChevronRight, Copy, Pencil, RotateCcw } from "@lucide/vue";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Pencil,
+  RotateCcw,
+  GitFork,
+  CornerLeftUp,
+} from "@lucide/vue";
 import { useChatStore } from "../stores/chat";
 import { providerLabel } from "../stores/providers";
 import type { Turn } from "../types/chat";
@@ -23,6 +32,10 @@ const retry = computed(() =>
 );
 const copied = ref("");
 const copyError = ref(false);
+
+function fork(role: "user" | "assistant") {
+  if (chat.current) void chat.branch(chat.current.id, props.turn.runId + "/" + role);
+}
 
 async function copy(text: string, part: string) {
   copyError.value = false;
@@ -48,10 +61,11 @@ async function copyCode(event: MouseEvent) {
 </script>
 
 <template>
-  <article :data-status="status">
+  <article :data-status="status" :data-run="turn.runId" tabindex="-1">
     <section aria-label="You" class="user">
       <div class="prompt">{{ turn.prompt }}</div>
       <div class="actions">
+        <small v-if="turn.promptExcluded">Excluded from context</small>
         <button
           class="re-button icon"
           data-variant="ghost"
@@ -62,6 +76,7 @@ async function copyCode(event: MouseEvent) {
           <Check v-if="copied === 'prompt'" :size="15" /><Copy v-else :size="15" />
         </button>
         <button
+          v-if="!turn.inherited"
           class="re-button icon"
           data-variant="ghost"
           aria-label="Edit message"
@@ -71,9 +86,18 @@ async function copyCode(event: MouseEvent) {
         >
           <Pencil :size="15" />
         </button>
+        <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Fork at message"
+          title="Fork through this message, without its reply"
+          @click="fork('user')"
+        >
+          <GitFork :size="15" />
+        </button>
       </div>
     </section>
-    <section aria-label="Assistant" class="assistant">
+    <section v-if="!turn.promptOnly" aria-label="Assistant" class="assistant">
       <header :title="turn.endpoint">
         <img src="/uaw.svg" width="21" height="21" alt="" />
         <strong>{{ turn.model }}</strong>
@@ -139,6 +163,7 @@ async function copyCode(event: MouseEvent) {
             <Check v-if="copied === 'reply'" :size="15" /><Copy v-else :size="15" />
           </button>
           <button
+            v-if="!turn.inherited"
             class="re-button icon"
             data-variant="ghost"
             :aria-label="retry"
@@ -148,8 +173,29 @@ async function copyCode(event: MouseEvent) {
           >
             <RotateCcw :size="15" />
           </button>
+          <button
+            v-if="turn.text"
+            class="re-button icon"
+            data-variant="ghost"
+            aria-label="Fork at response"
+            title="Fork through this response"
+            @click="fork('assistant')"
+          >
+            <GitFork :size="15" />
+          </button>
+          <button
+            v-if="chat.summary?.parentId && !turn.inherited && turn.text"
+            class="re-button icon"
+            data-variant="ghost"
+            aria-label="Return to parent"
+            title="Add this result to the parent draft for review"
+            @click="chat.returnResult(turn)"
+          >
+            <CornerLeftUp :size="15" />
+          </button>
         </div>
-        <ChatUsage :usage="turn.usage" />
+        <small v-if="turn.replyExcluded">Excluded from context</small>
+        <ChatUsage v-if="!turn.inherited" :usage="turn.usage" />
       </footer>
       <p v-if="copyError" role="alert">
         Clipboard unavailable. Select the text to copy it manually.
@@ -163,6 +209,17 @@ article {
   overflow-wrap: anywhere;
   font-size: 15px;
   line-height: 1.65;
+}
+article:focus {
+  box-shadow: none;
+  outline: 1px solid var(--accent);
+  outline-offset: 6px;
+  border-radius: 12px;
+}
+small {
+  font-size: 12px;
+  color: var(--re-color-text-muted);
+  margin-right: 6px;
 }
 article + article {
   margin-top: 24px;

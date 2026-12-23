@@ -1,49 +1,87 @@
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import * as api from "../api/chat";
-import type { Chat, RecentChat, Review, Send, Turn, Update } from "../types/chat";
+import type { ChatChange, RecentChat, Review, Send, Turn, Update } from "../types/chat";
+import { chatPath } from "../utils/chatPath";
+import { chatSession, type ChatSession } from "./chatSession";
 import { useProvidersStore } from "./providers";
+
+function message(e: unknown) {
+  return typeof e === "string" ? e : "Couldn’t reach UAW. Reopen the desktop app to retry.";
+}
+
+function running(status?: Turn["status"] | null) {
+  return status === "pending" || status === "streaming";
+}
 
 export const useChatStore = defineStore("chat", () => {
   const providers = useProvidersStore();
   const recents = shallowRef<RecentChat[]>([]);
-  const current = shallowRef<Chat | null>(null);
-  const draft = ref("");
-  const editing = shallowRef<{ runId: string; previous: string } | null>(null);
+  const byId = computed(() => new Map(recents.value.map((chat) => [chat.id, chat])));
+  const session = shallowRef(chatSession());
+  const live = new Map<string, ChatSession>();
+  const edits = new Map<string, ChatSession>();
+  const state = computed(() => session.value.state);
+  const current = computed({
+    get: () => state.value.chat,
+    set: (chat) => (state.value.chat = chat),
+  });
+  const path = computed(() => (current.value ? chatPath(byId.value, current.value.id) : []));
+  const summary = computed(() => (current.value ? byId.value.get(current.value.id) : undefined));
+  const editing = computed(() => state.value.editing);
+  const draft = computed({
+    get: () => editing.value?.text ?? state.value.text,
+    set(text: string) {
+      if (editing.value) state.value.editing = { ...editing.value, text };
+      else session.value.setDraft(text);
+    },
+  });
+  const reviewDraft = computed(() => state.value.review && !editing.value);
   const pending = shallowRef<{ input: Send; review: Review; retry: boolean } | null>(null);
-  const error = ref("");
-  const recoveryError = ref("");
-  const working = ref(false);
-  const stopping = ref(false);
+  const error = computed({
+    get: () => state.value.error,
+    set: (text) => (state.value.error = text),
+  });
+  const recoveryError = computed(() => state.value.recoveryError);
+  const stopping = computed(() => state.value.stopping);
   const last = computed(() => current.value?.turns.slice(-1)[0]);
   const active = computed(() =>
-    !recoveryError.value && (last.value?.status === "pending" || last.value?.status === "streaming")
-      ? last.value.runId
-      : null,
+    !recoveryError.value && running(last.value?.status) ? last.value!.runId : null,
   );
-  const busy = computed(() => working.value || Boolean(pending.value || active.value));
-
+  // Serialize quick local transitions, never the lifetime of a provider request.
+  const transitioning = ref(false);
+  const busy = computed(() => transitioning.value || Boolean(pending.value || active.value));
   const canRun = computed(() => !busy.value && !recoveryError.value);
 
   const models = computed(() =>
     providers.accounts.flatMap((account) =>
       account.models.map((model) => ({
-        key: JSON.stringify([account.id, account.provider, account.endpoint, model]),
+        key: JSON.stringify([
+          account.id,
+          account.revision,
+          account.provider,
+          account.endpoint,
+          model,
+        ]),
         account,
         model,
       })),
     ),
   );
-  const selection = ref("");
+  const selection = computed({
+    get: () => state.value.selection,
+    set(key: string) {
+      state.value.selection = key;
+      if (state.value.text && !editing.value) session.value.setDraft(state.value.text);
+    },
+  });
   const selected = computed(() => models.value.find((item) => item.key === selection.value));
   const efforts = ref<string[]>([]);
   const reasoning = ref<string | null>(null);
 
-  // A first connection can preselect its sole model. A removed account/model
-  // must never move an existing conversation to a different destination.
   let initialized = false;
   watch(models, (choices) => {
-    if (initialized && !current.value && !selection.value && choices.length === 1) {
+    if (initialized && !last.value && !draft.value && !selection.value && choices.length === 1) {
       selection.value = choices[0].key;
     }
   });
@@ -66,151 +104,249 @@ export const useChatStore = defineStore("chat", () => {
     },
   );
 
-  async function perform(action: () => Promise<void>) {
-    if (busy.value) return;
-    working.value = true;
-    error.value = "";
+  async function transition(action: () => Promise<void>) {
+    if (transitioning.value || pending.value) return;
+    transitioning.value = true;
     try {
+      await session.value.flush();
+      error.value = "";
       await action();
     } catch (e) {
-      error.value =
-        typeof e === "string" ? e : "Couldn’t reach UAW. Reopen the desktop app to retry.";
+      error.value = message(e);
     } finally {
-      working.value = false;
+      transitioning.value = false;
     }
   }
 
-  // A webview reload may outlive the IPC channel of an in-flight request.
-  // Read persisted snapshots only. Never attempt to send a replacement.
-  let poll: ReturnType<typeof setTimeout> | undefined;
-  onScopeDispose(() => clearTimeout(poll));
-  function followActive() {
-    if (active.value) poll = setTimeout(readSnapshot, 500);
+  let revision = 0;
+  async function refresh() {
+    const requested = ++revision;
+    const chats = await api.listChats();
+    if (requested === revision) {
+      recents.value = chats.map((item) => {
+        const turn = live.get(item.id)?.state.chat?.turns.slice(-1)[0];
+        return turn?.status === "streaming" ? { ...item, status: turn.status } : item;
+      });
+    }
   }
 
-  async function readSnapshot(afterRejection = false) {
-    if (!current.value) return;
+  // A webview reload may outlive a channel. Read the committed checkpoint
+  // without reissuing any provider requests or changing a follow-up draft.
+  let poll: ReturnType<typeof setTimeout> | undefined;
+  onScopeDispose(() => clearTimeout(poll));
+
+  // Following an offscreen run after a reload needs only the sidebar status.
+  // A normal live channel refreshes it on completion without polling.
+  watch([recents, () => current.value?.id], ([chats, id], _, onCleanup) => {
+    if (!chats.some((c) => c.id !== id && running(c.status) && !live.has(c.id))) return;
+    const timer = setTimeout(() => {
+      void refresh().catch(() => (error.value = "Couldn’t refresh chat activity."));
+    }, 1000);
+    onCleanup(() => clearTimeout(timer));
+  });
+
+  function followActive() {
+    clearTimeout(poll);
+    if (active.value && current.value && !live.has(current.value.id)) {
+      const owner = session.value;
+      poll = setTimeout(async () => {
+        await readSnapshot(owner);
+        if (session.value === owner) followActive();
+      }, 500);
+    }
+  }
+
+  async function readSnapshot({ state }: ChatSession, afterRejection = false) {
+    if (!state.chat) return;
     try {
-      const snapshot = await api.loadChat(current.value.id);
+      const snapshot = await api.loadChat(state.chat.id);
       const status = snapshot.turns.slice(-1)[0]?.status;
-      if (afterRejection && (status === "pending" || status === "streaming")) {
-        recoveryError.value = "The response is still pending. Reopen UAW to recover the chat.";
+      if (afterRejection && running(status)) {
+        state.recoveryError = "The response is still pending. Reopen UAW to recover the chat.";
         return;
       }
-      current.value = snapshot;
-      recoveryError.value = "";
-      followActive();
+      state.chat = snapshot;
+      state.recoveryError = "";
+      if (!running(status)) void refresh().catch((e) => (state.error = message(e)));
     } catch {
-      // Keep the last visible text. A failed read must neither hide the
-      // problem behind a spinner nor lock the user in this conversation.
-      recoveryError.value =
+      state.recoveryError =
         "Couldn’t verify the saved reply. Check your storage and reload this chat.";
     }
   }
 
   function reconnect() {
-    if (recoveryError.value) return perform(() => readSnapshot());
+    return transition(async () => {
+      await readSnapshot(session.value);
+      followActive();
+    });
   }
 
-  function restore(chat: Chat) {
-    recoveryError.value = "";
-    current.value = chat;
-    const turn = last.value;
-    selection.value =
-      models.value.find(
-        ({ account, model }) =>
-          account.id === turn?.accountId &&
-          account.provider === turn.provider &&
-          account.endpoint === turn.endpoint &&
-          model === turn.model,
-      )?.key ?? "";
+  async function restore(id?: string, runId?: string) {
+    const previous = session.value;
+    const cached = id && (live.get(id) ?? edits.get(id));
+    const next =
+      cached ||
+      (id ? chatSession(await api.loadChat(id)) : chatSession(null, await api.newDraft()));
+    if (id && runId && !next.state.chat?.turns.some((turn) => turn.runId === runId)) {
+      if (next.state.editing) throw "Finish editing before switching to another variant.";
+      next.state.chat = await api.selectVariant(id, runId);
+    }
+    // Even a first unsent draft may have been written for a specific local
+    // model. Keep its exact choice, including when an account was removed.
+    if (!cached && !next.state.text) {
+      const turn = next.state.chat?.turns.slice(-1)[0];
+      // Never substitute another account when an existing destination was removed.
+      next.state.selection = turn
+        ? (models.value.find(
+            ({ account, model }) =>
+              account.id === turn.accountId &&
+              account.provider === turn.provider &&
+              account.endpoint === turn.endpoint &&
+              model === turn.model,
+          )?.key ?? "")
+        : previous.state.selection || (models.value.length === 1 ? models.value[0].key : "");
+    }
+    session.value = next;
+    reasoning.value = null;
     followActive();
   }
 
   function initialize() {
-    return perform(async () => {
-      const [list] = await Promise.all([api.listChats(), providers.load()]);
-      recents.value = list;
-      if (list.length) restore(await api.loadChat(list[0].id));
-      else if (models.value.length === 1) selection.value = models.value[0].key;
+    return transition(async () => {
+      await Promise.all([refresh(), providers.load()]);
+      await restore(recents.value.find((chat) => chat.selected)?.id);
       initialized = true;
     });
   }
 
-  function open(id?: string) {
-    return perform(async () => {
-      if (id) restore(await api.loadChat(id));
-      else {
-        current.value = null;
-        recoveryError.value = "";
+  async function navigate(id?: string, runId?: string) {
+    await restore(id, runId);
+    await api.selectChat(id ?? null);
+    if (id) await refresh();
+  }
+
+  function open(id?: string, runId?: string) {
+    return transition(() => navigate(id, runId));
+  }
+
+  function branch(id: string, point: string | null = null) {
+    return transition(async () => {
+      const child = await api.branchChat(id, point);
+      await navigate(child);
+    });
+  }
+
+  function update(id: string, change: ChatChange) {
+    return transition(async () => {
+      await api.updateChat(id, change);
+      if (change.kind === "delete") {
+        edits.delete(id);
+        if (current.value?.id === id) await restore();
       }
-      draft.value = "";
-      editing.value = null;
+      await refresh();
+    });
+  }
+
+  function returnResult(turn: Turn) {
+    const parent = summary.value?.parentId;
+    if (!parent || !turn.text || turn.inherited || running(turn.status)) return;
+    return transition(async () => {
+      if (edits.has(parent)) throw "Finish editing the parent message before returning a result.";
+      await navigate(parent);
+      session.value.setDraft([state.value.text, turn.text].filter(Boolean).join("\n\n"), true);
+      await session.value.flush();
     });
   }
 
   function selectVariant(runId: string) {
-    return perform(async () => {
-      if (!current.value || editing.value || recoveryError.value) return;
-      current.value = await api.selectVariant(current.value.id, runId);
-      recents.value = await api.listChats();
+    if (!canRun.value || editing.value || !current.value) return;
+    const id = current.value.id;
+    return transition(async () => {
+      current.value = await api.selectVariant(id, runId);
+      await refresh();
     });
   }
 
   function edit(turn: Turn) {
-    if (!canRun.value || editing.value) return;
-    editing.value = { runId: turn.runId, previous: draft.value };
-    draft.value = turn.prompt;
+    if (!canRun.value || editing.value || turn.inherited || !current.value) return;
+    state.value.editing = { runId: turn.runId, text: turn.prompt, selection: selection.value };
+    edits.set(current.value.id, session.value);
   }
 
   function cancelEdit() {
-    if (!editing.value) return;
-    draft.value = editing.value.previous;
-    editing.value = null;
+    if (!editing.value || !current.value) return;
+    edits.delete(current.value.id);
+    if (state.value.text) state.value.selection = editing.value.selection;
+    state.value.editing = null;
   }
 
-  async function send(
+  // Resolve as soon as the engine has committed the pending turn. The channel
+  // and completion both close over the same owner, even after navigation.
+  function send(
     input: Send,
     retry: boolean,
     review: Review | null = null,
     excluded: string[] = [],
   ) {
+    const source = session.value;
+    const owner = input.chatId ? source : chatSession();
+    owner.state.selection = selection.value;
     let accepted = false;
-    function update(chat: Update) {
-      if ("runId" in chat) {
-        if (!accepted || !current.value || last.value?.runId !== chat.runId) return;
-        const turn: Turn = { ...last.value, status: "streaming", text: chat.text };
-        current.value = { ...current.value, turns: [...current.value.turns.slice(0, -1), turn] };
+    let started: () => void;
+    const ready = new Promise<void>((resolve) => (started = resolve));
+
+    function receive(update: Update) {
+      const { state } = owner;
+      if ("runId" in update) {
+        const chat = state.chat;
+        const turn = chat?.turns.slice(-1)[0];
+        if (!accepted || !chat || !turn || turn.runId !== update.runId) return;
+        const partial: Turn = { ...turn, status: "streaming", text: update.text };
+        state.chat = { ...chat, turns: [...chat.turns.slice(0, -1), partial] };
+        if (turn.status === "pending") {
+          recents.value = recents.value.map((item) =>
+            item.id === chat.id ? { ...item, status: partial.status } : item,
+          );
+        }
         return;
       }
-      current.value = chat;
-      // Wait for persistence before clearing the submitted text. Subsequent
-      // streaming snapshots must leave a newly typed follow-up alone.
+      state.chat = update;
       if (accepted) return;
       accepted = true;
-      const preview = Array.from(chat.turns[0].prompt).slice(0, 80).join("");
-      recents.value = [
-        { id: chat.id, preview },
-        ...recents.value.filter(({ id }) => id !== chat.id),
-      ];
+      live.set(update.id, owner);
       if (!retry) {
-        if (editing.value) cancelEdit();
-        else draft.value = "";
+        if (source.state.editing) cancelEdit();
+        else {
+          source.state.text = "";
+          source.state.review = false;
+        }
+      }
+      session.value = owner;
+      if (running(update.turns.slice(-1)[0]?.status))
+        void refresh().catch((e) => (state.error = message(e)));
+      started();
+    }
+
+    async function execute() {
+      try {
+        receive(await api.sendChat(input, review, excluded, receive));
+        void refresh().catch((e) => (owner.state.error = message(e)));
+      } catch (e) {
+        if (accepted) await readSnapshot(owner, true);
+        const target = accepted ? owner : source;
+        if (!target.state.recoveryError) target.state.error = message(e);
+      } finally {
+        if (accepted) live.delete(owner.state.chat!.id);
+        started();
       }
     }
-    try {
-      update(await api.sendChat(input, review, excluded, update));
-    } catch (e) {
-      if (accepted) await readSnapshot(true);
-      if (!recoveryError.value) throw e;
-      return;
-    }
-    recents.value = await api.listChats();
+    void execute();
+    return ready;
   }
 
   function submit(retry?: Turn) {
-    if (!canRun.value) return;
-    return perform(async () => {
+    if (!canRun.value || retry?.inherited) return;
+    return transition(async () => {
       const prompt = retry?.prompt ?? draft.value;
       if (!selected.value || !prompt.trim()) return;
       const { account, model } = selected.value;
@@ -223,6 +359,7 @@ export const useChatStore = defineStore("chat", () => {
         revision: account.revision,
         model,
         reasoning: reasoning.value,
+        reviewDraft: !retry && reviewDraft.value,
       };
       const review = await api.prepareChat(input);
       if (review) pending.value = { input, review, retry: Boolean(retry) };
@@ -234,30 +371,45 @@ export const useChatStore = defineStore("chat", () => {
     if (!pending.value) return;
     const { input, review, retry } = pending.value;
     pending.value = null;
-    return perform(() =>
+    return transition(() =>
       fresh
-        ? send({ ...input, chatId: null, head: null, replace: null }, retry)
+        ? send(
+            {
+              ...input,
+              freshFrom: input.chatId,
+              preserveDraft: Boolean(input.replace),
+              chatId: null,
+              head: null,
+              replace: null,
+              reviewDraft: false,
+            },
+            retry,
+          )
         : send(input, retry, review, excluded),
     );
   }
 
   async function stop() {
     if (!active.value || stopping.value) return;
-    stopping.value = true;
+    const owner = state.value;
+    owner.stopping = true;
     try {
       await api.stopChat(active.value);
     } catch (e) {
-      error.value =
-        typeof e === "string" ? e : "Couldn’t reach UAW. Reopen the desktop app to retry.";
+      owner.error = message(e);
     } finally {
-      stopping.value = false;
+      owner.stopping = false;
     }
   }
 
   return {
     recents,
+    byId,
+    path,
+    summary,
     current,
     draft,
+    reviewDraft,
     editing,
     pending,
     error,
@@ -274,6 +426,9 @@ export const useChatStore = defineStore("chat", () => {
     reasoning,
     initialize,
     open,
+    branch,
+    update,
+    returnResult,
     selectVariant,
     edit,
     cancelEdit,

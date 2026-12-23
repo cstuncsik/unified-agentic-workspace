@@ -2,6 +2,7 @@ const mod = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
 
 export const shortcuts = {
   newChat: { label: "New chat", key: "n" },
+  search: { label: "Search chats", key: "k" },
   sidebar: { label: "Toggle sidebar", key: "b" },
   context: { label: "Chat details", key: "." },
   settings: { label: "Settings", key: "," },

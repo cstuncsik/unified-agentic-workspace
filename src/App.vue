@@ -5,6 +5,7 @@ import { useChatStore } from "./stores/chat";
 import { storeToRefs } from "pinia";
 import DestinationReview from "./components/DestinationReview.vue";
 import ChatSidebar from "./components/ChatSidebar.vue";
+import ChatPath from "./components/ChatPath.vue";
 import ChatComposer from "./components/ChatComposer.vue";
 import ChatDetails from "./components/ChatDetails.vue";
 import PaneDivider from "./components/PaneDivider.vue";
@@ -23,7 +24,7 @@ const screenWidth = ref(window.innerWidth);
 const compact = computed(() => screenWidth.value < 760);
 const fitsBothPanes = computed(() => screenWidth.value >= 1060);
 const sidebarOpen = ref(!compact.value);
-const sidebarWidth = ref(242);
+const sidebarWidth = ref(268);
 const detailsWidth = ref(280);
 const sidebarDrawer = computed(() => compact.value && sidebarOpen.value);
 const detailsDrawer = computed(
@@ -32,6 +33,8 @@ const detailsDrawer = computed(
 const composer = ref<InstanceType<typeof ChatComposer>>();
 const details = ref<InstanceType<typeof ChatDetails>>();
 const sidebar = ref<HTMLElement>();
+const history = ref<InstanceType<typeof ChatSidebar>>();
+const match = ref<string>();
 const detailsButton = ref<HTMLButtonElement>();
 const expandButton = ref<HTMLButtonElement>();
 const { confirm, open: confirming } = useConfirm();
@@ -43,6 +46,14 @@ watch(
   () => chat.pending,
   (pending) => {
     if (!pending) composer.value?.focus();
+  },
+  { flush: "post" },
+);
+// Transcript actions can also navigate, without opening the sidebar.
+watch(
+  () => chat.current?.id,
+  (id, previous) => {
+    if (id && previous && !sidebarDrawer.value) composer.value?.focus();
   },
   { flush: "post" },
 );
@@ -71,26 +82,36 @@ function openSettings(providers = false) {
   settingsOpen.value = true;
 }
 
-async function navigate(id?: string) {
-  if (chat.busy) return;
-  if (id && id === chat.current?.id) {
-    if (sidebarDrawer.value) await toggleSidebar();
-    return;
-  }
-  if (
-    (draft.value || chat.editing) &&
-    !(await confirm("Switching chats clears your current draft.", "Discard draft?", "Discard"))
-  )
-    return;
-  await chat.open(id);
+async function afterNavigation(runId?: string) {
   if (sidebarDrawer.value) sidebarOpen.value = false;
   if (detailsDrawer.value) detailsOpen.value = false;
   await nextTick();
-  composer.value?.focus();
+  if (runId) match.value = runId;
+  else composer.value?.focus();
+}
+
+async function navigate(id?: string, runId?: string) {
+  if (!id && !chat.current && draft.value) {
+    if (
+      !(await confirm("This removes the unsent message in New chat.", "Discard draft?", "Discard"))
+    )
+      return;
+    draft.value = "";
+  }
+  match.value = undefined;
+  await chat.open(id, runId);
+  await afterNavigation(runId);
+}
+
+async function search() {
+  if (detailsDrawer.value) detailsOpen.value = false;
+  if (!sidebarOpen.value) await toggleSidebar();
+  history.value?.focusSearch();
 }
 
 const actions = {
   newChat: navigate,
+  search,
   sidebar: toggleSidebar,
   context: toggleDetails,
   settings: openSettings,
@@ -98,6 +119,7 @@ const actions = {
 function handleKey(event: KeyboardEvent) {
   if (
     chat.pending ||
+    (event.target instanceof Element && event.target.closest("dialog[open]")) ||
     event.defaultPrevented ||
     event.isComposing ||
     confirming.value ||
@@ -140,10 +162,12 @@ onUnmounted(() => {
       :style="{ width: sidebarWidth + 'px' }"
     >
       <ChatSidebar
+        ref="history"
         @collapse="toggleSidebar"
         @settings="openSettings"
         @new-chat="navigate()"
         @open="navigate"
+        @created="afterNavigation()"
       />
       <PaneDivider
         v-if="!sidebarDrawer"
@@ -172,13 +196,12 @@ onUnmounted(() => {
             data-variant="ghost"
             aria-label="New chat"
             :title="`New chat (${hint('newChat')})`"
-            :disabled="chat.busy"
             @click="navigate()"
           >
             <SquarePen :size="18" />
           </button>
         </template>
-        <span v-if="chat.current" class="preview">{{ chat.current.turns[0]?.prompt }}</span>
+        <ChatPath v-if="chat.current" :path="chat.path" @open="navigate" />
         <button
           v-if="!detailsOpen"
           ref="detailsButton"
@@ -192,7 +215,7 @@ onUnmounted(() => {
         </button>
       </header>
       <div class="conversation" :class="{ started: chat.current }">
-        <ChatTranscript v-if="chat.current" :conversation="chat.current" />
+        <ChatTranscript v-if="chat.current" :conversation="chat.current" :match="match" />
         <ChatComposer ref="composer" v-model="draft" @providers="openSettings(true)" />
       </div>
     </main>
@@ -279,14 +302,6 @@ header {
   flex-shrink: 0;
   padding: 0 16px;
   gap: 2px;
-}
-.preview {
-  font-size: 14px;
-  font-weight: 550;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding-inline: 10px;
 }
 header [aria-label="Open chat details"] {
   margin-left: auto;

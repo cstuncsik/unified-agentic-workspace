@@ -1,6 +1,7 @@
 //! Local, text-only conversation engine. Replay and execution have distinct
 //! entry points. Only an explicit send can reach a provider.
 mod context;
+mod history;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -11,6 +12,7 @@ use crate::engine::Engine;
 use crate::providers::{self, Delta, Message};
 use crate::util::new_id;
 use context::Plan;
+pub use history::{ChatChange, SearchHit};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -26,9 +28,14 @@ const DATABASE: &str = "Could not save or load the conversation. Check disk spac
 #[serde(rename_all = "camelCase")]
 pub struct SendInput {
     chat_id: Option<String>,
+    fresh_from: Option<String>,
+    #[serde(default)]
+    preserve_draft: bool,
     head: Option<String>,
     replace: Option<String>,
     prompt: String,
+    #[serde(default)]
+    review_draft: bool,
     account_id: String,
     revision: i64,
     model: String,
@@ -65,14 +72,34 @@ pub struct Review {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Summary {
     id: String,
     preview: String,
+    parent_id: Option<String>,
+    relation: String,
+    fork_point: Option<String>,
+    starred: bool,
+    archived: bool,
+    expanded: bool,
+    selected: bool,
+    status: Option<String>,
+}
+
+/// The selection identifies the public account revision, endpoint and model
+/// in the UI. It is never used to authorize or route a provider request.
+#[derive(Serialize, Deserialize)]
+pub struct Draft {
+    pub text: String,
+    pub selection: String,
+    pub review: bool,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Chat {
     id: String,
+    draft: Draft,
     turns: Vec<Turn>,
     usage: Usage,
 }
@@ -88,6 +115,10 @@ struct Turn {
     #[serde(flatten)]
     destination: Destination,
     variants: Vec<String>,
+    inherited: bool,
+    prompt_only: bool,
+    prompt_excluded: bool,
+    reply_excluded: bool,
     usage: Usage,
 }
 
@@ -250,7 +281,7 @@ impl Engine {
                     chat: &chat,
                     run: &run,
                     parent: plan.parent.as_deref(),
-                    prompt: &input.prompt,
+                    input: &input,
                     destination: &plan.review.destination,
                     context: plan
                         .review

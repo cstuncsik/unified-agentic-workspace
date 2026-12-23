@@ -1,6 +1,6 @@
 # UAW · Unified Agentic Workspace
 
-**0.3 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_3.md)
+**0.4 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_4.md)
 
 UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, LM Studio and custom OpenAI-compatible servers. Open the app without a provider key, repository, Git, Node or agent CLI. Type a draft locally or resume a saved chat from Recents.
 
@@ -8,15 +8,26 @@ UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, L
 
 1. Choose **Connect a provider** or open **Settings → Providers**. Give the account a name. Check the API base URL, including the version path (usually `/v1`). Use HTTPS for public endpoints. HTTP on a local network is unencrypted. A local server may forward requests elsewhere.
 2. Enter a key for Anthropic or OpenAI. Other servers can use a key or run without one. Save the account, then choose **Test & refresh models**. This reads the model catalog without generating a reply. If discovery is unavailable, edit the account and enter model IDs manually.
-3. Pick the model and account in the composer. Reasoning options appear for supported models. Send with Enter or add a line with Shift+Enter. **Stop response** preserves partial text. Closing a window discards unsent drafts. Reopening a saved conversation never resends a request.
+3. Pick the model and account in the composer. Reasoning options appear for supported models. Send with Enter or add a line with Shift+Enter. **Stop response** preserves partial text. Each chat saves its draft locally, including the selected destination. Reopening a saved conversation never resends a request.
 4. Switch destinations in the same conversation. Review the endpoint, new prompt and earlier messages. Uncheck any messages to leave them out of this continuation, send only the prompt in a new chat, or cancel. Excluded messages remain visible locally. The app checks again after account edits, including key rotation.
 5. Edit a prompt, retry an interrupted reply or regenerate a completed reply to create a variant. The arrows beside the response reopen older variants and their continuations. Each attempt retains its original account and model, even after account removal. Sending again may incur a charge.
 
-Expand a reply’s token count for the input, output and dated cost estimate. Chat details totals all attempts. Unknown prices stay unavailable. See [verification and limitations](docs/v1/VERIFICATION_0_3.md) for the estimation method and request limits.
+Expand a reply’s token count for the input, output and dated cost estimate. Chat details totals all attempts made in this chat, excluding inherited turns. Unknown prices stay unavailable. See [verification and limitations](docs/v1/VERIFICATION_0_3.md) for the estimation method and request limits.
+
+## Find and branch conversations
+
+Use **Search chats** to find a title or message, including archived chats and earlier variants. Opening a match reveals the path in Recents. Select an ancestor in the header to go back. On long paths, the ellipsis opens the full list.
+
+- Open a chat’s **…** menu to rename, star, archive, restore or delete it. Titles come from the first prompt on this device. Starring adds a shortcut. Archiving hides just that chat. Delete detaches its children and keeps copies in forks and other drafts.
+- Choose **New child chat** for a separate history. Use the fork icon beside a prompt or reply to copy the visible history through that exact message. Inherited text is read-only and prior exclusions still apply.
+- Switch chats while a response runs. A collapsed branch shows activity. **Stop response** affects only the open chat. Use **Return to parent** on a child reply to append that text to the parent’s draft. Sending requires review.
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
 | New chat | ⌘N | Ctrl+N |
+| Search chats | ⌘K | Ctrl+K |
+| Navigate history | ↑ and ↓ move, ← and → collapse or expand, Enter opens | Same |
+| Open chat actions | Shift+F10 on a chat | Same |
 | Toggle sidebar | ⌘B | Ctrl+B |
 | Chat details | ⌘. | Ctrl+. |
 | Settings | ⌘, | Ctrl+, |
@@ -27,7 +38,7 @@ Expand a reply’s token count for the input, output and dated cost estimate. Ch
 
 UAW creates `v1/` under the OS app-data directory for `io.n8n.uaw`. The shell starts fresh and leaves 0.1 data in place. The [engine](src-tauri/src/engine.rs) resolves `chat.sqlite`, `config.json`, attachments, transcripts and worktrees there. The [chat migrations](src-tauri/src/db/chat/) have their own history. Credentials have a separate `io.n8n.uaw.v1` service name. No keychain access is needed to start the shell.
 
-Chats and partial output are stored locally as readable text in SQLite. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing an endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
+Chats, drafts, fork snapshots and partial output are stored locally as readable text in SQLite. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing an endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
 
 Appearance applies immediately. **Save changes** writes executable paths, one argument per line and terminal font size. Saving preserves hand-edited `terminal.theme` colors and unknown fields. The old configuration remains separate.
 

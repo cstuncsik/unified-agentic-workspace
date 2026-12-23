@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
-import { ArrowDown } from "@lucide/vue";
+import { ArrowDown, CornerDownRight, GitFork } from "@lucide/vue";
 import type { Chat } from "../types/chat";
 import ChatTurn from "./ChatTurn.vue";
 
-const props = defineProps<{ conversation: Chat }>();
+const props = defineProps<{ conversation: Chat; match?: string }>();
 const viewport = ref<HTMLElement>();
 const messages = ref<HTMLElement>();
 const following = ref(true);
@@ -23,8 +23,20 @@ function latest() {
 // Keep the end visible when the side panels, composer or fonts change the
 // wrapping of a reply. Do not disturb readers who scrolled back.
 let observer: ResizeObserver;
+function reveal() {
+  if (!props.match) return;
+  const match = Array.from(messages.value?.querySelectorAll("article") ?? []).find(
+    (el) => el.dataset.run === props.match,
+  );
+  if (!match) return;
+  match.focus({ preventScroll: true });
+  match.scrollIntoView?.({ block: "center" });
+  trackPosition();
+}
+watch(() => props.match, reveal, { flush: "post" });
 onMounted(() => {
   latest();
+  reveal();
   observer = new ResizeObserver(() => {
     if (following.value) latest();
   });
@@ -52,7 +64,17 @@ watch(
   <div class="transcript">
     <section ref="viewport" tabindex="0" aria-label="Conversation" @scroll="trackPosition">
       <div ref="messages" class="messages">
-        <ChatTurn v-for="turn in conversation.turns" :key="turn.variants[0]" :turn="turn" />
+        <div v-if="!conversation.turns.length" class="empty">
+          <CornerDownRight :size="25" />
+          <h2>New child chat</h2>
+          <p>Start a separate conversation. The parent’s messages stay in the parent chat.</p>
+        </div>
+        <template v-for="(turn, index) in conversation.turns" :key="turn.variants[0]">
+          <ChatTurn :turn="turn" />
+          <div v-if="turn.inherited && !conversation.turns[index + 1]?.inherited" class="fork">
+            <GitFork :size="15" /> Forked here · Saved history above
+          </div>
+        </template>
       </div>
     </section>
     <button
@@ -87,6 +109,41 @@ section:focus-visible {
   max-width: 704px;
   margin: auto;
   padding-block: 10px;
+}
+.fork {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-block: 24px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+.fork::before,
+.fork::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--re-color-border);
+}
+.empty {
+  margin: 16vh auto 0;
+  max-width: 310px;
+  text-align: center;
+  color: var(--re-color-text-muted);
+  line-height: 1.6;
+}
+.empty svg {
+  color: var(--accent);
+}
+h2 {
+  color: var(--re-color-text);
+  font:
+    480 28px/1.3 "Newsreader Variable",
+    Georgia,
+    serif;
+  margin-block: 10px 6px;
 }
 button {
   position: absolute;
