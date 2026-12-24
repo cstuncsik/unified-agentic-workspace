@@ -1,0 +1,21 @@
+e2e/chat.ts
+  s_dda92b1849c1ad::t_560e37044ac826 3,112-136
+e2e/specs/desktop.e2e.ts
+  s_dda92b1849c1ad::t_b6f37e12638251 2,7,192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "86646750d3355e19bf8576e9484adef95cbb15ea",
+  "prompts": {},
+  "sessions": {
+    "s_dda92b1849c1ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97da4e6a-7972-4d56-bacf-364e606b071d",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
