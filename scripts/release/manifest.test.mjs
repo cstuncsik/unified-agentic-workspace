@@ -35,6 +35,8 @@ test("release rehearsal is read-only, pinned and detached from tags, secrets and
   assert.ok(actions.length > 0);
   for (const action of actions) assert.match(action, /@[a-f\d]{40}\b/);
   assert.match(workflow, /persist-credentials: false/);
+  assert.match(workflow, /cache-targets: false/);
+  assert.match(workflow, /cache-bin: false/);
   checkProject();
 });
 

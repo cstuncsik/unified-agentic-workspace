@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -113,13 +113,14 @@ function due(age: number, name = title) {
     db.close();
   }
 }
-function worker() {
+function worker(bus?: string) {
   const home = profile();
   return execFile(exe, ["--run-due"], {
     env: {
       HOME: home,
       UAW_TEST_DATA_DIR: home,
       XDG_DATA_HOME: path.dirname(home),
+      DBUS_SESSION_BUS_ADDRESS: bus,
       PATH: process.env.PATH,
     },
     cwd: home,
@@ -394,6 +395,78 @@ describe("Background automations", function () {
       }
     }
   });
+
+  if (process.env.UAW_INSTALLED === "isolated") {
+    it("sends only a generic private notification and suppresses it during quiet hours", async () => {
+      const name = "Private alerts";
+      const daemon = spawn("dbus-daemon", ["--session", "--nofork", "--print-address"]);
+      try {
+        const [line] = await once(daemon.stdout, "data", { signal: AbortSignal.timeout(5000) });
+        const bus = line.toString().trim();
+        const monitor = spawn("stdbuf", [
+          "-oL",
+          "dbus-monitor",
+          "--address",
+          bus,
+          "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+        ]);
+        try {
+          let messages = "";
+          monitor.stdout.on("data", (data) => (messages += data));
+          await browser.waitUntil(() => messages.length > 0);
+          await click("Automations");
+          await click("New automation");
+          await control("Automation name").setValue(name);
+          await control("Automation prompt").setValue("Private reminder");
+          await control("Time zone").setValue("UTC");
+          await $("label*=Send private desktop notifications").click();
+          await next();
+          await control("Source chat").selectByVisibleText(source);
+          await next();
+          await save();
+          due(90, name);
+          expect(await once(worker(bus), "exit")).toEqual([0, null]);
+          await state("completed", 1);
+          await browser.waitUntil(() =>
+            messages.includes("An automation has an update. Open UAW to review."),
+          );
+          for (const excluded of [name, "Private reminder", draft, source, "I can help"])
+            expect(messages).not.toContain(excluded);
+          await test("automation-edit").click();
+          await $("label*=Silence alerts during quiet hours").click();
+          await browser.execute(() => {
+            const fields = document.querySelectorAll<HTMLInputElement>(
+              "#automation-editor input[type=time]",
+            );
+            for (const [index, hours] of [
+              [1, -1],
+              [2, 1],
+            ]) {
+              fields[index].value = new Date(Date.now() + hours * 3600000)
+                .toISOString()
+                .slice(11, 16);
+              fields[index].dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          });
+          await next();
+          await next();
+          await save();
+          due(30, name);
+          expect(await once(worker(bus), "exit")).toEqual([0, null]);
+          await state("completed", 2);
+          await test("automation-disable").click();
+          await expect(test("schedule")).toHaveAttribute("data-state", "disabled");
+          await click("Close automations");
+          expect(monitor.exitCode).toBe(null);
+          expect(messages.match(/member=Notify/g)).toHaveLength(1);
+        } finally {
+          monitor.kill();
+        }
+      } finally {
+        daemon.kill();
+      }
+    });
+  }
 
   it("runs a selected-source briefing entirely after Quit and continues it on reopen", async function () {
     if (!xvfb) this.skip();

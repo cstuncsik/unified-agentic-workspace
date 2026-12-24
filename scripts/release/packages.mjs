@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { assets, config, resources, sha256, version } from "./manifest.mjs";
@@ -31,7 +31,7 @@ export function checkApp(app, release) {
   const plist = path.join(contents, "Info.plist");
   const value = (key) => run("plutil", ["-extract", key, "raw", plist]);
   const exe = path.join(contents, "MacOS/uaw");
-  run("lipo", ["-verify_arch", "x86_64", "arm64", exe]);
+  assert.deepEqual(run("lipo", ["-archs", exe]).split(/\s+/).sort(), ["arm64", "x86_64"]);
   assert.equal(value("CFBundleIdentifier"), config.identifier);
   assert.equal(value("CFBundleExecutable"), "uaw");
   assert.equal(value("CFBundleShortVersionString"), release.split("-")[0]);
@@ -44,7 +44,11 @@ export function checkApp(app, release) {
   notices(dir);
   assert.equal(sha256(path.join(dir, "icon.icns")), sha256("src-tauri/icons/icon.icns"));
   run("codesign", ["--verify", "--deep", "--strict", app]);
-  const entitlements = run("codesign", ["-d", "--entitlements", "-", app]);
+  const signature = spawnSync("codesign", ["-dvvv", app], { encoding: "utf8", timeout: 10000 });
+  assert.equal(signature.status, 0);
+  assert.match(signature.stderr, /Signature=adhoc/);
+  assert.match(signature.stderr, /flags=.*\bruntime\b/);
+  const entitlements = run("codesign", ["-d", "--entitlements", "-", "--xml", app]);
   assert.match(entitlements, /<key>com.apple.security.device.audio-input<\/key>\s*<true\s*\/>/);
   assert.doesNotMatch(
     entitlements,

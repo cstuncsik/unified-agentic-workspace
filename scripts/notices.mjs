@@ -95,7 +95,17 @@ function rust() {
   const cargo = (command, ...args) =>
     execFileSync(
       "cargo",
-      [command, "--offline", "--locked", "--manifest-path", "src-tauri/Cargo.toml", ...args],
+      // Hosted toolchains can force ANSI colors even when stdout is piped.
+      [
+        command,
+        "--color",
+        "never",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "src-tauri/Cargo.toml",
+        ...args,
+      ],
       {
         encoding: "utf8",
         maxBuffer: 32 * 1024 * 1024,

@@ -24,10 +24,9 @@ export const config: WebdriverIO.Config = {
   specs: installed
     ? [
         "./e2e/installed/**/*.e2e.ts",
-        ...["restart", "smoke", "coding", "history", "automations"].map(
+        ...["restart", "smoke", "coding", "history", "automations", "desktop"].map(
           (name) => `./e2e/specs/${name}.e2e.ts`,
         ),
-        ...(process.env.UAW_VIRTUAL_MIC === "1" ? ["./e2e/specs/desktop.e2e.ts"] : []),
       ]
     : ["./e2e/specs/**/*.e2e.ts"],
   // tauri-driver proxies a single native WebDriver session; parallel windows are not supported.

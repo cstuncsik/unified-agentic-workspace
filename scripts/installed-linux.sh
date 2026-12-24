@@ -47,7 +47,8 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-bash scripts/run-e2e.sh --spec e2e/specs/automations.e2e.ts --mochaOpts.grep 'runs a selected-source'
+bash scripts/run-e2e.sh --spec e2e/specs/automations.e2e.ts --mochaOpts.grep 'runs a selected-source' | tee "$session/timer.log"
+grep -Fq 'Observed one completed scheduled occurrence after Quit via systemd.' "$session/timer.log"
 for suffix in service timer; do
   [[ ! -e "$HOME/.config/systemd/user/$job.$suffix" ]]
   if systemctl --user is-active --quiet "$job.$suffix"; then
