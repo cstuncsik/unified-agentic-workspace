@@ -1,0 +1,76 @@
+.dockerignore
+  h_185149a9116e02 10-15
+.github/workflows/e2e.yml
+  h_185149a9116e02 72-73
+.github/workflows/release.yml
+  h_185149a9116e02 61,93
+CONTRIBUTING.md
+  h_185149a9116e02 1-59
+README.md
+  h_185149a9116e02 3,7-12,103-104,115,119,130,132,134
+docs/v1/ACCESSIBILITY_1_0.md
+  h_185149a9116e02 1-43
+docs/v1/INSTALLED_1_0.md
+  h_185149a9116e02 5-56,86
+docs/v1/LICENSES_1_0.md
+  h_185149a9116e02 27,47
+docs/v1/PACKAGING_1_0.md
+  h_185149a9116e02 13,17,20,28,37
+docs/v1/RELEASE_CHECKLIST_1_0.md
+  h_185149a9116e02 1-30
+docs/v1/USER_GUIDE_1_0.md
+  h_185149a9116e02 1-94
+docs/v1/VERIFICATION_1_0.md
+  h_185149a9116e02 1-73
+e2e/installed/launch.e2e.ts
+  h_185149a9116e02 99-103
+scripts/a11y/installed.py
+  h_185149a9116e02 1-163
+scripts/a11y/installed.sh
+  h_185149a9116e02 1-42
+scripts/installed-linux.sh
+  h_185149a9116e02 8-9,12,30-31
+scripts/release/build.mjs
+  h_185149a9116e02 21,69
+scripts/release/installed.mjs
+  h_185149a9116e02 15,76-83,108-112,125,208,211-213
+scripts/release/linux-home.mjs
+  h_185149a9116e02 1-56
+scripts/release/linux-home.test.mjs
+  h_185149a9116e02 1-29
+scripts/release/manifest.mjs
+  h_185149a9116e02 17-19
+scripts/release/manifest.test.mjs
+  h_185149a9116e02 44-53,103,106-109,111,120-132,138
+scripts/release/packages.mjs
+  h_185149a9116e02 8,18-25,27,29,35-37,91-97,104
+scripts/release/rust-notices.mjs
+  h_185149a9116e02 1-23
+src-tauri/examples/update_fixture.rs
+  h_185149a9116e02 1-142
+src-tauri/src/engine.rs
+  h_185149a9116e02 75-104,108,197,216,368-369,376-377
+src-tauri/src/updates/fixture.json
+  h_185149a9116e02 2-5
+src-tauri/src/updates/tests.rs
+  h_185149a9116e02 37,68-69
+src/components/ChatTurn.vue
+  h_185149a9116e02 2,29,217-221,279,464,485
+src/components/UpdateSettings.vue
+  h_185149a9116e02 73-81,85
+tests/chat.test.ts
+  h_185149a9116e02 162-176
+tests/updates.test.ts
+  h_185149a9116e02 45-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "97e8d9eff26d8062643ae19ae49204d05defa790",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
