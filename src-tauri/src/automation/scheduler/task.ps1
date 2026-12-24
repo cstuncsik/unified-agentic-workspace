@@ -1,5 +1,9 @@
 $ErrorActionPreference = 'Stop'
-Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\ScheduledTasks\ScheduledTasks.psd1"
+# Never return raw CIM diagnostics, which can include paths and account names.
+$failureStage = 10
+trap { exit $failureStage }
+Import-Module ($PSHOME + '\Modules\ScheduledTasks')
+$failureStage = 11
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 $name = 'io.n8n.uaw.v1.wake.' + $identity.User.Value
 $marker = 'Managed by UAW v1'
@@ -12,11 +16,12 @@ if ($existing -and ($existing.Description -ne $marker -or $existing.Actions.Coun
     exit 2
 }
 if (!$env:UAW_WORKER) {
+    $failureStage = 13
     if ($existing) {
         if ($env:UAW_UNINSTALL -and $existing.Actions[0].Execute -ne $env:UAW_UNINSTALL) { exit 2 }
-        if ($existing.State -eq 'Running') { exit 1 }
+        if ($existing.State -eq 'Running') { exit 13 }
         Unregister-ScheduledTask -InputObject $existing -Confirm:$false
-        if (Get-WakeTask) { exit 1 }
+        if (Get-WakeTask) { exit 13 }
     }
     exit 0
 }
@@ -27,6 +32,7 @@ if ($existing -and $existing.State -ne 'Disabled' -and
     $existing.Triggers[0].Repetition.Interval -eq 'PT1M') {
     exit 0
 }
+$failureStage = 12
 $action = New-ScheduledTaskAction -Execute $env:UAW_WORKER -Argument '--run-due'
 $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
@@ -43,5 +49,6 @@ $task = @{
 if ($existing) { $task.Force = $true }
 Register-ScheduledTask @task | Out-Null
 $check = Get-WakeTask
-if (!$check -or $check.State -eq 'Disabled' -or $check.Actions[0].Execute -ne $env:UAW_WORKER) { exit 1 }
+if (!$check -or $check.State -eq 'Disabled' -or $check.Actions[0].Execute -ne $env:UAW_WORKER -or
+    $check.Triggers[0].Repetition.Interval -ne 'PT1M') { exit 12 }
 exit 0

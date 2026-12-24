@@ -42,7 +42,9 @@ function registered() {
       psTask +
         `
     if ($task) {
-      if ($task.Triggers[0].Repetition.Interval -ne 'PT1M' -or $task.Actions[0].Arguments -ne '--run-due') { throw 'Unexpected task' }
+      if ($task.Description -ne 'Managed by UAW v1' -or $task.Actions.Count -ne 1 -or
+          $task.Triggers.Count -ne 1 -or $task.Triggers[0].Repetition.Interval -ne 'PT1M' -or
+          $task.Actions[0].Arguments -ne '--run-due' -or !$task.Actions[0].Execute) { throw 'Unexpected task' }
       $task.Actions[0].Execute
     }
   `,
@@ -73,6 +75,17 @@ function registered() {
   return service.match(/^ExecStart=":(.*)" --run-due$/m)?.[1] ?? "unexpected";
 }
 
+function matches(actual, expected) {
+  if (!expected || !windows) return actual === expected;
+  // Only Windows path casing can differ. Never accept a basename, alias,
+  // substituted directory, missing file or different executable.
+  if (!path.isAbsolute(actual) || actual.toLowerCase() !== expected.toLowerCase()) return false;
+  const info = (file) => fs.lstatSync(file, { throwIfNoEntry: false, bigint: true });
+  const a = info(actual);
+  const b = info(expected);
+  return a?.isFile() && b?.isFile() && a.dev === b.dev && a.ino === b.ino;
+}
+
 if (linux) {
   assert.ok(absent("/usr/bin/uaw"), "Refusing to replace an existing /usr/bin/uaw");
   checkLinuxHome();
@@ -82,9 +95,11 @@ if (linux) {
 if (windows)
   assert.ok(absent(path.join(process.env.LOCALAPPDATA, "UAW")), "Existing Windows installation");
 assert.ok(absent(base), "Refusing to touch an existing profile");
-assert.equal(registered(), "", "Refusing to touch an existing registration");
+assert.ok(!registered(), "Refusing to touch an existing registration");
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "uaw-install-")));
 let exe;
+let installed;
+const copies = new Set();
 let calls = 0;
 let requestBody = "";
 const server = createServer((req, res) => {
@@ -104,25 +119,39 @@ async function until(check, label, timeout = 35_000) {
   }
 }
 
-async function boot(state) {
+async function boot(phase, state) {
+  copies.add(exe);
   const decoy = path.join(root, "decoy");
   const child = spawn(exe, [], {
     stdio: "inherit",
     env: { ...process.env, UAW_TEST_DATA_DIR: decoy },
   });
   const exited = once(child, "exit");
+  let observed = "unchecked";
   try {
     await until(() => {
       assert.equal(child.exitCode, null, "Installed app exited during boot");
-      return (
-        fs.existsSync(database) &&
-        fs.existsSync(file("v1/desktop.lock")) &&
-        (state === undefined || registered() === state)
-      );
-    }, "desktop startup and registration");
+      if (!fs.existsSync(database) || !fs.existsSync(file("v1/desktop.lock"))) return false;
+      if (state === undefined) return true;
+      const current = registered();
+      const ok = matches(current, state);
+      observed = ok ? "matched" : current ? "different or transitioning" : "absent";
+      return ok;
+    }, phase);
     await delay(1800);
     assert.equal(child.exitCode, null);
     assert.ok(absent(decoy), "Release app honored a debug data override");
+  } catch (error) {
+    // Never include a task name (contains a SID), command line, path or environment.
+    console.error("Installed startup failed", {
+      phase,
+      database: fs.existsSync(database),
+      desktopLock: fs.existsSync(file("v1/desktop.lock")),
+      decoyCreated: !absent(decoy),
+      registration: observed,
+      exitCode: child.exitCode,
+    });
+    throw error;
   } finally {
     child.kill();
     await exited;
@@ -135,14 +164,21 @@ let db;
 try {
   if (linux) inspectImage(root);
   exe = install("1.0.0-rc.0", root);
+  installed = exe;
+  if (windows) {
+    assert.ok(absent(base) && !registered(), "Expected a clean Windows install");
+    run(exe, ["--remove-scheduler"]);
+    assert.ok(absent(base) && !registered(), "Empty scheduler check created state");
+    console.log("Installed PowerShell scheduler discovery passed with no profile or task");
+  }
   run(exe, ["--run-due"]);
   assert.ok(absent(database));
-  await boot();
+  await boot("clean startup");
   assert.ok(fs.existsSync(database));
   fs.renameSync(file("v1"), file("clean-v1"));
   seedLegacy();
   const legacy = snapshotLegacy();
-  await boot();
+  await boot("startup alongside legacy profile");
   assert.deepEqual(snapshotLegacy(), legacy);
   console.log("Clean boot and populated 0.1.8 profile preservation passed");
   server.listen(0, "127.0.0.1");
@@ -150,7 +186,8 @@ try {
   run(probe, ["seed", database, String(server.address().port)]);
   db = new DatabaseSync(database);
   db.exec("PRAGMA busy_timeout=5000");
-  await boot(exe);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM schedules WHERE state='enabled'").get().n, 1);
+  await boot("first registration", exe);
   db.exec("UPDATE schedules SET next=unixepoch()-90");
   const occurrence = db.prepare(
     "SELECT status,output,error FROM occurrences WHERE kind='scheduled'",
@@ -187,7 +224,7 @@ try {
     fs.copyFileSync(exe, path.join(moved, path.basename(exe)));
     exe = path.join(moved, path.basename(exe));
   }
-  await boot(exe);
+  await boot("relocated registration", exe);
   populate(db, file);
   const saved = snapshot(db, file);
   const source = path.join(
@@ -201,16 +238,17 @@ try {
   const key = path.join(rehearsal, "fixture.pub");
   assert.throws(() => verify(probe, key, damaged));
   verify(probe, key, source);
-  await boot(exe);
+  await boot("recovery after damaged transfer", exe);
   assert.deepEqual(snapshot(db, file), saved);
   db.close();
   db = null;
   const oldCopy = exe;
   exe = install(version, root);
-  await boot(exe);
+  installed = exe;
+  await boot("upgraded registration", exe);
   const stale = spawnSync(oldCopy, ["--remove-scheduler"], { timeout: 30_000 });
   assert.equal(stale.status, 1, "An old copy must refuse to unregister the new worker");
-  assert.equal(registered(), exe);
+  assert.ok(matches(registered(), exe), "Stale copy changed the new worker registration");
   db = new DatabaseSync(database);
   assert.deepEqual(snapshot(db, file), saved);
   assert.deepEqual(snapshotLegacy(), legacy);
@@ -220,9 +258,9 @@ try {
   );
 
   db.exec("UPDATE schedules SET state='disabled'");
-  await boot("");
+  await boot("disable last schedule", "");
   db.exec("UPDATE schedules SET state='enabled'");
-  await boot(exe);
+  await boot("re-enable last schedule", exe);
   db.close();
   db = null;
   if (windows) {
@@ -234,7 +272,7 @@ try {
     else fs.rmSync(path.join(root, "UAW.app"), { recursive: true });
   }
   assert.ok(absent(exe));
-  assert.equal(registered(), "");
+  assert.ok(!registered(), "Expected no registration after uninstall");
   assert.deepEqual(snapshotLegacy(), legacy);
   db = new DatabaseSync(database, { readOnly: true });
   assert.deepEqual(snapshot(db, file), saved);
@@ -245,8 +283,19 @@ try {
 } finally {
   server.close();
   db?.close();
-  if (exe && fs.existsSync(exe)) spawnSync(exe, ["--remove-scheduler"], { timeout: 30_000 });
-  assert.equal(registered(), "");
+  // An interrupted relocation can leave the previous copy registered. Use
+  // only an executable this rehearsal launched, never a path read from a task.
+  const current = registered();
+  const owner = [...copies].find((p) => fs.existsSync(p) && matches(current, p));
+  if (owner) run(owner, ["--remove-scheduler"]);
+  assert.ok(!registered(), "Runner registration still present after cleanup");
+  if (installed && fs.existsSync(installed)) {
+    if (windows) {
+      run(path.join(path.dirname(installed), "uninstall.exe"), ["/S"]);
+      await until(() => absent(installed), "NSIS cleanup");
+    }
+    if (linux) run("sudo", ["dpkg", "--remove", "uaw"]);
+  }
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 4 });
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 });
 }
