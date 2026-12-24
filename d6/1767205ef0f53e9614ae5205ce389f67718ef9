@@ -1,0 +1,16 @@
+docs/v1/SCHEDULER_0_9.md
+  h_185149a9116e02 38
+docs/v1/VERIFICATION_0_9.md
+  h_185149a9116e02 48,71-80,83,86-87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d61767205ef0f53e9614ae5205ce389f67718ef9",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
