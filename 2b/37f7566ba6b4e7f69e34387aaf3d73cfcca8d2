@@ -1,0 +1,25 @@
+docs/v1/LICENSES_1_0.md
+  s_dda92b1849c1ad::t_09a018791ef855 1-54
+docs/v1/PACKAGING_1_0.md
+  s_dda92b1849c1ad::t_b92c7a76b3259b 1-57
+e2e/specs/automations.e2e.ts
+  s_dda92b1849c1ad::t_6b4d9059273c35 1,116,123,399-470
+scripts/release/manifest.test.mjs
+  s_dda92b1849c1ad::t_4b2ca0cb7ca0e1 38-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2b37f7566ba6b4e7f69e34387aaf3d73cfcca8d2",
+  "prompts": {},
+  "sessions": {
+    "s_dda92b1849c1ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97da4e6a-7972-4d56-bacf-364e606b071d",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
