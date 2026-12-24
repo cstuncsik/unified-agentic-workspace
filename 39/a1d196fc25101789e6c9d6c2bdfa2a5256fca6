@@ -1,0 +1,60 @@
+docs/v1/VERIFICATION_0_8.md
+  h_185149a9116e02 10-12,14,51-53,61,70-71
+scripts/feasibility/artifacts.mjs
+  h_185149a9116e02 180-189,196-206
+src-tauri/src/chat/artifacts/mod.rs
+  h_185149a9116e02 72,164-165,167-171,184
+src-tauri/src/chat/artifacts/tests.rs
+  h_185149a9116e02 209,227-259
+src-tauri/src/chat/context.rs
+  h_185149a9116e02 165-174,185-186,203-213,372-374,420,497,522-543,583,652-661,682
+src-tauri/src/chat/mod.rs
+  h_185149a9116e02 39
+src-tauri/src/chat/tests.rs
+  h_185149a9116e02 32
+src-tauri/src/chat/tests/delegation.rs
+  h_185149a9116e02 213-353
+src/components/ArtifactPreview.vue
+  h_185149a9116e02 5,18-19,21,30,32,45-50,96
+src/components/ContextList.vue
+  h_185149a9116e02 82-85
+src/components/artifacts/ArtifactEditor.vue
+  h_185149a9116e02 233,248-250,472-476
+src/components/artifacts/ArtifactHistory.vue
+  h_185149a9116e02 41,47
+src/preview/markup.ts
+  h_185149a9116e02 1-43
+src/preview/markup.worker.ts
+  h_185149a9116e02 1-13
+src/preview/protocol.ts
+  h_185149a9116e02 21-26
+src/preview/renderer.worker.ts
+  h_185149a9116e02 1-2,5,26
+src/preview/sandbox.ts
+  h_185149a9116e02 8-9,25
+src/stores/chat.ts
+  h_185149a9116e02 558,566-569
+src/types/artifact.ts
+  h_185149a9116e02 38
+src/types/chat.ts
+  h_185149a9116e02 98,124
+tests/artifacts.test.ts
+  h_185149a9116e02 24,432-459
+tests/chat.test.ts
+  h_185149a9116e02 1128,1154-1201
+tests/preview.test.ts
+  h_185149a9116e02 4,100,104,107,130-144
+tests/previewLifecycle.test.ts
+  h_185149a9116e02 1,32,46,55,65,72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "39a1d196fc25101789e6c9d6c2bdfa2a5256fca6",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
