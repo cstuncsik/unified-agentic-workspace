@@ -165,8 +165,8 @@ impl Engine {
             ("child", "New chat".into())
         };
         tx.execute(
-            "INSERT INTO conversations(id,parent_id,relation,fork_point,title,updated_at,project_id,temporary)
-             SELECT ?1,?2,?3,?4,?5,?6,project_id,temporary FROM conversations WHERE id=?2",
+            "INSERT INTO conversations(id,parent_id,relation,fork_point,title,updated_at,project_id,temporary,checkout_id)
+             SELECT ?1,?2,?3,?4,?5,?6,project_id,temporary,checkout_id FROM conversations WHERE id=?2",
             params![child, id, relation, point, title, now_rfc3339()],
         )
         .map_err(|_| DATABASE)?;

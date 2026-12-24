@@ -131,7 +131,14 @@ async function copyCode(event: MouseEvent) {
       <header :title="turn.endpoint">
         <img src="/uaw.svg" width="21" height="21" alt="" />
         <strong>{{ turn.model }}</strong>
-        <span>{{ providerLabel(turn.provider) }} · {{ turn.accountName }}</span>
+        <span
+          >{{
+            turn.endpoint.startsWith("installed:")
+              ? "Installed agent"
+              : providerLabel(turn.provider)
+          }}
+          · {{ turn.accountName }}</span
+        >
         <span v-if="turn.reasoning">· {{ turn.reasoning }} reasoning</span>
       </header>
       <button
@@ -156,15 +163,17 @@ async function copyCode(event: MouseEvent) {
       <p v-if="active" class="stream" role="status">
         <span aria-hidden="true"></span
         >{{
-          turn.activity === "approval"
-            ? "Waiting for your decision…"
-            : turn.activity === "waiting"
-              ? "Waiting…"
-              : turn.activity === "running"
-                ? "Running…"
-                : turn.status === "pending"
-                  ? "Waiting for reply…"
-                  : "Responding…"
+          turn.activity === "writer"
+            ? "Waiting for checkout access…"
+            : turn.activity === "approval"
+              ? "Waiting for your decision…"
+              : turn.activity === "waiting"
+                ? "Waiting…"
+                : turn.activity === "running"
+                  ? "Running…"
+                  : turn.status === "pending"
+                    ? "Waiting for reply…"
+                    : "Responding…"
         }}
       </p>
       <p v-else-if="status !== 'completed'" role="status" class="state">

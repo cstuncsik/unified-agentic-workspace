@@ -42,6 +42,12 @@ export interface Limits {
 }
 
 export interface RunOptions {
+  coding?: {
+    checkout: string;
+    mode: "inspect" | "edit" | "execute";
+    alternate: string | null;
+    agent: string | null;
+  };
   searchId: string | null;
   mcp: boolean;
   delegate: boolean;
@@ -91,4 +97,4 @@ export interface Action {
   policy: number;
 }
 
-export type Activity = "waiting" | "approval" | "running";
+export type Activity = "writer" | "waiting" | "approval" | "running";

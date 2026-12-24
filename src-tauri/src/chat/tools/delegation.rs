@@ -1,9 +1,11 @@
 //! Execution edges do not follow navigation links. Each delegate starts with
 //! one reviewed goal and only the text explicitly selected from this request.
-use super::{actions::Proposal, sql, Call, Catalog, Execution, Tool, DENIED, STALE};
+use super::{actions::Proposal, native, sql, Call, Catalog, Execution, Tool, DENIED, STALE};
 use crate::{
     accounts::{self, Account},
+    agents,
     chat::{history, store, Destination, Transport, Usage},
+    checkouts,
     providers::Message,
     util::{new_id, now_rfc3339},
 };
@@ -11,11 +13,31 @@ use rusqlite::params;
 use serde::Deserialize;
 use serde_json::json;
 
-pub(super) fn definition() -> Tool {
+pub(super) fn manifest(roots: Option<&native::Roots>, agent: Option<&str>) -> (Tool, String) {
+    let mut d = definition();
+    let mut info = String::from("Delegation · Review each destination and handoff");
+    if let Some(r) = roots {
+        let mut choices = vec!["current"];
+        if let Some(other) = &r.alternate {
+            choices.push("alternate");
+            info.push_str(&format!(" · Alternate checkout {}", other.path));
+        }
+        d.schema["properties"]["checkout"] = json!({"type":"string","enum":choices,"description":"Choose a checkout for coding tools or a delegated agent."});
+        if let Some(agent) = agent {
+            info.push_str(&format!(
+                " · Installed agent {agent} · One request, no tools"
+            ));
+            d.schema["properties"]["agent"] = json!({"type":"string","enum":[agent],"description":"Use the installed agent instead of a model. Specify checkout, requests=1 and tools=[]. Omit account and model."});
+        }
+    }
+    (d, info)
+}
+
+fn definition() -> Tool {
     Tool {
         name: "delegate".into(),
         description: concat!(
-            "Propose parallel research tasks, one call per goal. Specify only needed tool names. ",
+            "Propose parallel research or coding tasks, one call per goal. Specify only needed tool names. ",
             "Context indexes are zero-based from the start of this request. ",
             "Omit account and model to inherit. Use another configured account name only when requested. ",
             "All transfers require review."
@@ -40,6 +62,8 @@ pub(super) fn definition() -> Tool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Task {
+    checkout: Option<String>,
+    agent: Option<String>,
     goal: String,
     tools: Vec<String>,
     seconds: u32,
@@ -50,9 +74,16 @@ struct Task {
     context: Vec<usize>,
 }
 
+struct Installed {
+    plan: agents::Plan,
+    snapshot: String,
+}
+
 struct Child {
+    installed: Option<Installed>,
     account: Account,
     destination: Destination,
+    title: String,
     prompt: String,
     catalog: Catalog,
     seconds: u32,
@@ -71,6 +102,50 @@ impl<T: Transport> Execution<'_, T> {
         if task.goal.trim().is_empty() || share.depth() >= share.limits().depth {
             return Err(DENIED.into());
         }
+        let wants_native = task.tools.iter().any(|name| native::handles(name));
+        let checkout = match task.checkout.as_deref() {
+            Some(choice) => {
+                let roots = catalog.roots.as_ref().ok_or(DENIED)?;
+                let c = match choice {
+                    "current" => roots.current.clone(),
+                    "alternate" => roots.alternate.clone().ok_or(DENIED)?,
+                    _ => return Err(DENIED.into()),
+                };
+                Some(c)
+            }
+            None if wants_native || task.agent.is_some() => {
+                return Err("Choose a checkout for coding work.".into())
+            }
+            None => None,
+        };
+        let installed = if let Some(id) = &task.agent {
+            if !task.tools.is_empty()
+                || task.requests != 1
+                || task.model.is_some()
+                || task.account.is_some()
+                || share.limits().spend_usd.is_some()
+                || catalog
+                    .options
+                    .coding
+                    .as_ref()
+                    .and_then(native::Selection::agent)
+                    != Some(id)
+            {
+                return Err("This agent requires one request, no tools and no spending cap. Use a model with native tools for restricted edits.".into());
+            }
+            let c = checkout.as_ref().ok_or(DENIED)?;
+            let plan = agents::prepare(self.engine, id, c)?;
+            Some(Installed {
+                plan,
+                snapshot: checkouts::snapshot(c)?,
+            })
+        } else {
+            None
+        };
+        catalog.roots = checkout.map(|current| native::Roots {
+            current,
+            alternate: None,
+        });
         let account = match task.account {
             None => self.account.clone(),
             Some(name) => {
@@ -90,7 +165,7 @@ impl<T: Transport> Execution<'_, T> {
         if !account.models.contains(&model) {
             return Err(DENIED.into());
         }
-        let destination = Destination {
+        let mut destination = Destination {
             account_id: account.id.clone(),
             account_name: account.name.clone(),
             revision: account.revision,
@@ -99,6 +174,14 @@ impl<T: Transport> Execution<'_, T> {
             model,
             reasoning: None,
         };
+        if let Some(job) = &installed {
+            // Retain the authorizing account revision for revocation checks.
+            // The different endpoint forces review before any later API send.
+            destination.endpoint = format!("installed:{}", job.plan.id);
+            destination.account_name = job.plan.identity.clone();
+            destination.model = job.plan.label.clone();
+        }
+        let title = history::title(&task.goal);
         let mut prompt = task.goal;
         for index in task.context {
             let message = self
@@ -126,8 +209,29 @@ impl<T: Transport> Execution<'_, T> {
         if definitions.len() != task.tools.len() {
             return Err(DENIED.into());
         }
+        // A delegate grant permits another model task. An installed
+        // identity and other checkouts are separate, non-transitive choices.
+        catalog.options.coding = catalog
+            .options
+            .coding
+            .as_ref()
+            .zip(catalog.roots.as_ref())
+            .map(|(selection, r)| selection.for_child(&r.current));
         catalog.definitions = definitions;
         catalog.destinations = destinations;
+        for (definition, description) in catalog
+            .definitions
+            .iter_mut()
+            .zip(&mut catalog.destinations)
+        {
+            if native::handles(&definition.name) {
+                let c = &catalog.roots.as_ref().ok_or(DENIED)?.current;
+                *description = format!("{} · Ask · {}", definition.name, c.path);
+            }
+            if definition.name == "delegate" {
+                (*definition, *description) = manifest(catalog.roots.as_ref(), None);
+            }
+        }
         catalog.membership = 0;
         catalog.options.mcp = task.tools.iter().any(|n| n.starts_with("mcp_"));
         catalog.options.delegate = task.tools.iter().any(|n| n == "delegate");
@@ -143,8 +247,10 @@ impl<T: Transport> Execution<'_, T> {
             return Err("Selected context exceeds 128 KiB.".into());
         }
         Ok(Child {
+            installed,
             account,
             destination,
+            title,
             prompt,
             catalog,
             seconds: task.seconds,
@@ -160,19 +266,37 @@ impl<T: Transport> Execution<'_, T> {
         chat: &str,
         run: &str,
     ) -> Result<(), String> {
-        if !child
-            .destination
-            .matches(&accounts::get(tx, &child.account.id)?)
-        {
+        let account = accounts::get(tx, &child.account.id)?;
+        if child.installed.as_ref().map_or_else(
+            || !child.destination.matches(&account),
+            |_| !self.destination.matches(&account),
+        ) {
             return Err(STALE.into());
+        }
+        let checkout = child.catalog.roots.as_ref().map(|r| &r.current);
+        if let Some(c) = checkout {
+            if checkouts::by_id(tx, &c.id)? != *c {
+                return Err(STALE.into());
+            }
+        }
+        if let Some(installed) = &child.installed {
+            if self
+                .catalog
+                .as_ref()
+                .and_then(|c| c.options.coding.as_ref())
+                .and_then(native::Selection::agent)
+                != Some(installed.plan.id.as_str())
+            {
+                return Err(STALE.into());
+            }
         }
         // Persist the claim and the child together. A stale destination or
         // failed insert must leave no trace of a dispatched delegation.
         self.claim_in(tx, p)?;
         let now = now_rfc3339();
-        tx.execute("INSERT INTO conversations(id,head,parent_id,relation,updated_at,title,project_id,temporary)
-            SELECT ?1,?2,id,'child',?3,?4,project_id,temporary FROM conversations WHERE id=?5",
-            params![chat,run,now,history::title(&child.prompt),self.chat]).map_err(sql)?;
+        tx.execute("INSERT INTO conversations(id,head,parent_id,relation,updated_at,title,project_id,temporary,checkout_id)
+            SELECT ?1,?2,id,'child',?3,?4,project_id,temporary,?6 FROM conversations WHERE id=?5",
+            params![chat,run,now,child.title,self.chat,checkout.map(|c|&c.id)]).map_err(sql)?;
         tx.execute("INSERT INTO runs(id,conversation_id,parent_run_id,actor,destination,context,status,activity,usage,created_at,tools)
             VALUES(?1,?2,?3,'model',?4,'[]','pending','waiting',?5,?6,?7)",
             params![
@@ -191,18 +315,91 @@ impl<T: Transport> Execution<'_, T> {
         store::event(tx, run, "pending").map_err(sql)
     }
 
+    async fn drive_agent(&self, installed: Installed) -> Result<crate::chat::Chat, String> {
+        let share = self.share.as_ref().ok_or(DENIED)?;
+        let timer = share.timer(self.signal.clone());
+        let mut usage = Usage::default();
+        let mut text = String::new();
+        let outcome=async {
+            share.attach(self.engine,&self.run)?;
+            let catalog=self.catalog.as_ref().ok_or(DENIED)?;
+            let c=&catalog.roots.as_ref().ok_or(DENIED)?.current;
+            let lease=self.writer(c).await?;
+            let _slot=share.slot(self.cancel.clone()).await?;
+            let check=||{
+                if *self.cancel.borrow() || !share.live(){return Err("Stopped.".into())}
+                let db=self.engine.connection()?;
+                catalog.check(&db,&self.chat)?;
+                native::allow_agent(&db,&self.chat)
+            };
+            check()?;
+            if checkouts::snapshot(c)?!=installed.snapshot || agents::prepare(self.engine,&installed.plan.id,c)?!=installed.plan {return Err(STALE.to_string())}
+            share.reserve(self.engine,&self.account,&self.destination.model)?;
+            self.activity("running")?;
+            check()?;
+            let mut guard=native::ProcessLease(Some(lease));
+            let result=self.supervise(agents::delegate(self.engine,&installed.plan,c,&self.messages[0].content,self.cancel.clone(),|progress|{
+                // Adapter emits public progress only. No raw terminal stream.
+                if progress.len()<=512 && super::safe(progress) {
+                    text=progress.to_owned();
+                    if let Ok(mut db)=self.engine.connection(){ let _=store::checkpoint(&mut db,&self.run,&text,&usage); }
+                }
+            },check)).await;
+            if result.uncertain {return Err("Agent cleanup unconfirmed. Check running processes before recovering checkout ownership.".into())}
+            guard.0.take();
+            usage.input=result.input;
+            usage.output=result.output;
+            usage.cost=result.cost;
+            if !result.text.is_empty() && super::safe(&result.text) && result.text.len()<=32768 {
+                text=result.text;
+            } else if result.success {return Err("Agent result withheld. Review locally.".into())}
+            if !result.success {return Err("The installed agent did not complete.".into())}
+            check()
+        }.await;
+        timer.abort();
+        let (status, error) = if !share.live() {
+            ("failed", Some("The time limit was reached."))
+        } else if *self.cancel.borrow() {
+            ("stopped", None)
+        } else if let Err(ref e) = outcome {
+            ("failed", Some(e.as_str()))
+        } else {
+            ("completed", None)
+        };
+        store::seal(
+            &mut *self.engine.connection()?,
+            &self.run,
+            status,
+            error,
+            &text,
+            &usage,
+        )
+        .map_err(sql)?;
+        self.engine.load_chat(&self.chat)
+    }
+
     pub(super) async fn delegate(&self, call: &Call) -> Result<String, String> {
         let child = match self.prepare_child(call) {
             Ok(child) => child,
             Err(reason) => return self.blocked(call, &reason).await,
         };
-        let cross = !self.destination.matches(&child.account);
+        let cross = child.installed.is_some() || !self.destination.matches(&child.account);
         let mut p = self.proposal(call)?;
-        p.label = "Delegate research".into();
+        p.label = if child.installed.is_some() {
+            "Delegate to installed agent"
+        } else if child.catalog.roots.is_some() {
+            "Delegate coding"
+        } else {
+            "Delegate research"
+        }
+        .into();
         p.scope = "Send once · Only the message and tools shown here".into();
         p.destination = target(&child.destination);
         p.arguments = json!({
             "request": call.arguments,
+            "checkout": child.catalog.roots.as_ref().map(|r|&r.current.path),
+            "agent": child.installed.as_ref().map(|i|&i.plan),
+            "snapshot": child.installed.as_ref().map(|i|&i.snapshot),
             "message": child.prompt,
             "definitions": child.catalog.definitions,
             "destinations": child.catalog.destinations,
@@ -247,7 +444,11 @@ impl<T: Transport> Execution<'_, T> {
             cancel: owner.cancel.clone(),
             signal: owner.tx.clone(),
         };
-        let result = Box::pin(task.drive(&mut |_| {})).await?;
+        let result = if let Some(installed) = child.installed {
+            task.drive_agent(installed).await?
+        } else {
+            Box::pin(task.drive(&mut |_| {})).await?
+        };
         drop(owner);
         let turn = result.turns.iter().find(|t| t.run_id == run).ok_or(STALE)?;
         if turn.status != "completed" || *self.cancel.borrow() {

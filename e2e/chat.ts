@@ -11,6 +11,17 @@ export const review = () => test("destination-review");
 export const completed = () => $('article:last-child[data-status="completed"]');
 export const row = (title: string) => $('[data-testid="recent-chat"][title="' + title + '"]');
 
+// New chat flushes the previous draft and restores the scratch session.
+// Wait for both the session switch and the end of the transition before
+// selecting a model, otherwise the selection can land on the previous chat.
+export async function openNewChat() {
+  await model().waitForEnabled();
+  const button = $("button*=New chat");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-current", "page");
+  await model().waitForEnabled();
+}
+
 export async function open(title: string) {
   await row(title).click();
   await expect(row(title)).toHaveAttribute("aria-current", "page");
@@ -20,7 +31,17 @@ export async function open(title: string) {
 }
 
 export async function action(title: string, name: string) {
-  await control("Actions for " + title).click();
+  // Inactive rows reveal their menu on hover or focus. Give it keyboard
+  // focus before clicking so WebKit never targets an invisible control.
+  const button = control("Actions for " + title);
+  await button.waitForExist();
+  await browser.execute((name: string) => {
+    const target = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button[aria-label]"),
+    ).find((b) => b.getAttribute("aria-label") === name);
+    target?.focus();
+  }, "Actions for " + title);
+  await button.click();
   await control("Chat actions")
     .$("button=" + name)
     .click();

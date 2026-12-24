@@ -18,6 +18,9 @@ const CHAT_MIGRATIONS: &[Migration] = &[
     (5, "library", include_str!("chat/0005_library.sql")),
     (6, "files", include_str!("chat/0006_files.sql")),
     (7, "tools", include_str!("chat/0007_tools.sql")),
+    (8, "checkouts", include_str!("chat/0008_checkouts.sql")),
+    (9, "github", include_str!("chat/0009_github.sql")),
+    (10, "coding", include_str!("chat/0010_coding.sql")),
 ];
 
 pub fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
@@ -197,6 +200,99 @@ mod tests {
     #[test]
     fn populated_v05_profile_preserves_history_library_citations_and_scope_without_grants() {
         upgrade_populated_profile(6);
+    }
+
+    #[test]
+    fn populated_v06_preserves_grants_forks_limits_and_does_not_repeat_actions() {
+        use crate::engine::{Engine, Profile};
+        use serde_json::{json, to_value};
+        let dir = tempdir().unwrap();
+        let profile = Profile::isolated(dir.path()).unwrap();
+        std::fs::create_dir_all(profile.database().parent().unwrap()).unwrap();
+        let mut db = Connection::open(profile.database()).unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut db, &CHAT_MIGRATIONS[..7]).unwrap();
+        let limits = json!({"seconds":90,"requests":7,"concurrency":2,"depth":2,"children":4,"spendUsd":0.5});
+        let draft = format!(
+            "limits-v1:{}",
+            json!({"selection":"account","limits":limits})
+        );
+        let budget = json!({"seconds":90,"requestLimit":7,"limits":limits,"requests":2,"children":1,"depth":0,"deadline":"2026-12-23T13:04:00Z","reservedUsd":0.058062});
+        let destination = json!({"accountId":"a","accountName":"Studio","provider":"openAi","endpoint":"http://localhost:8080","model":"first","revision":7,"reasoning":null});
+        let proposal = |id: &str| json!({"id":id,"name":"mcp_test","label":"Fixture","arguments":{},"destination":"Local","scope":"Ask","canApprove":true,"policy":5});
+        let mut fork_call = proposal("done");
+        for (name, value) in [
+            ("status", json!("completed")),
+            ("result", json!("saved")),
+            ("citations", json!([])),
+        ] {
+            fork_call[name] = value;
+        }
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(r#"
+            INSERT INTO accounts VALUES ('a','openAi','Studio','http://localhost:8080',7,NULL,'["first"]','[]');
+            INSERT INTO projects VALUES('p','Work','',0,1);
+            INSERT INTO conversations(id,head,updated_at,project_id) VALUES('main','live','now','p');
+            INSERT INTO conversations(id,parent_id,updated_at,relation,fork_point,project_id) VALUES('fork','main','now','fork','prior/assistant','p');
+            INSERT INTO integrations VALUES('server','Tool','mcp',2,'{}',NULL,NULL);
+            INSERT INTO permissions VALUES('server','p','run','fingerprint','ask',NULL);
+            UPDATE local_profile SET policy=5,selected_chat='fork';
+        "#).unwrap();
+        tx.execute("INSERT INTO runs(id,conversation_id,destination,context,status,checkpoint,usage,created_at,budget,root_run)
+            VALUES('live','main',?1,'[]','streaming','partial',?2,'now',?3,'live')",
+            rusqlite::params![destination.to_string(),r#"{"estimated":false,"inputEstimated":false,"outputEstimated":false}"#,budget.to_string()]).unwrap();
+        tx.execute(
+            "INSERT INTO message_parts VALUES('live/user','live','user',0,'question')",
+            [],
+        )
+        .unwrap();
+        tx.execute("INSERT INTO fork_turns SELECT 'fork',0,'prior',destination,'ask','answer','completed',NULL,usage,0,0,0,'[]',?1 FROM runs",[json!([fork_call]).to_string()]).unwrap();
+        tx.execute(
+            "UPDATE conversations SET draft='next',draft_selection=?1 WHERE id='fork'",
+            [&draft],
+        )
+        .unwrap();
+        for (id, status, decision) in [
+            ("done", "completed", Some("approve")),
+            ("waiting", "approval", None),
+            ("busy", "running", Some("approve")),
+            ("lost", "uncertain", Some("approve")),
+        ] {
+            tx.execute("INSERT INTO actions(id,run_id,proposal,status,decision,result) VALUES(?1,'live',?2,?3,?4,'saved')",rusqlite::params![id,proposal(id).to_string(),status,decision]).unwrap();
+        }
+        tx.commit().unwrap();
+        drop(db);
+        for _ in 0..2 {
+            let engine = Engine::open(profile.clone()).unwrap();
+            let main = to_value(engine.load_chat("main").unwrap()).unwrap();
+            let turn = &main["turns"][0];
+            assert_eq!(turn["status"], "interrupted");
+            assert_eq!(turn["text"], "partial");
+            assert_eq!(turn["budget"], budget);
+            assert_eq!(turn["calls"][0]["result"], "saved");
+            for (index, status) in ["completed", "expired", "uncertain", "uncertain"]
+                .iter()
+                .enumerate()
+            {
+                assert_eq!(turn["calls"][index]["status"], *status);
+            }
+            let fork = to_value(engine.load_chat("fork").unwrap()).unwrap();
+            assert_eq!(fork["draft"]["selection"], draft);
+            assert_eq!(fork["turns"][0]["calls"][0]["result"], "saved");
+            let db = engine.db.lock().unwrap();
+            assert_eq!(db.query_row("SELECT count(*) FROM permissions WHERE project='p' AND mode='ask' AND fingerprint='fingerprint'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM checkouts", [], |r| r.get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+            assert_eq!(
+                db.query_row("SELECT policy FROM local_profile", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                5
+            );
+        }
     }
 
     fn upgrade_populated_profile(schema: usize) {

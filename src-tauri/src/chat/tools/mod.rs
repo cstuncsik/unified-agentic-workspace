@@ -4,6 +4,8 @@ mod actions;
 pub(crate) mod config;
 mod delegation;
 mod limits;
+mod native;
+pub(crate) use native::allow_agent;
 mod run;
 pub(crate) mod search;
 use super::{Engine, DATABASE};
@@ -75,6 +77,8 @@ pub(super) struct Citation {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Options {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coding: Option<native::Selection>,
     search_id: Option<String>,
     mcp: bool,
     delegate: bool,
@@ -83,6 +87,8 @@ pub(super) struct Options {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Catalog {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    roots: Option<native::Roots>,
     pub policy: i64,
     pub definitions: Vec<Tool>,
     pub destinations: Vec<String>,
@@ -110,14 +116,23 @@ impl Options {
         &self,
         db: &Connection,
         account: &Account,
-        model: &str,
+        input: &super::SendInput,
         project: Option<String>,
         membership: i64,
-        fresh: bool,
     ) -> Result<Catalog, String> {
         let external = self.search_id.is_some() || self.mcp;
-        self.limits.validate(account, model, external)?;
-        if fresh && (external || self.delegate) {
+        self.limits.validate(
+            account,
+            &input.model,
+            external
+                || self
+                    .coding
+                    .as_ref()
+                    .is_some_and(native::Selection::external),
+        )?;
+        if (input.fresh || input.fresh_from.is_some())
+            && (external || self.delegate || self.coding.is_some())
+        {
             return Err("Fresh chat sends only the message. Disable tools first.".into());
         }
         let mut definitions = vec![];
@@ -165,17 +180,34 @@ impl Options {
                 );
             }
         }
+        let mut roots = None;
+        if let Some(selection) = &self.coding {
+            let chosen = selection.resolve(db, input.chat_id.as_deref(), self.delegate)?;
+            for definition in selection.definitions() {
+                destinations.push(format!(
+                    "{} · Ask · {}",
+                    definition.name, chosen.current.path
+                ));
+                definitions.push(definition);
+            }
+            roots = Some(chosen);
+        }
         if self.delegate {
             if self.limits.children == 0 || self.limits.depth == 0 {
                 return Err("Set positive child and depth limits to enable delegation.".into());
             }
-            definitions.push(delegation::definition());
-            destinations.push("Delegation · Review each destination and handoff".into());
+            let (d, info) = delegation::manifest(
+                roots.as_ref(),
+                self.coding.as_ref().and_then(native::Selection::agent),
+            );
+            definitions.push(d);
+            destinations.push(info);
         }
         if definitions.len() > 64 {
             return Err("Enable at most 64 tools at a time.".into());
         }
         Ok(Catalog {
+            roots,
             policy: policy(db)?,
             definitions,
             destinations,
@@ -229,6 +261,11 @@ impl Catalog {
                 |r| r.get(0),
             )
             .map_err(sql)?;
+        if let Some(roots) = &self.roots {
+            if crate::checkouts::selected(db, chat)?.as_ref() != Some(&roots.current) {
+                return Err(STALE.into());
+            }
+        }
         if !current || policy(db)? != self.policy {
             return Err(STALE.into());
         }

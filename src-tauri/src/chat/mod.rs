@@ -73,6 +73,7 @@ impl Destination {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    checkout_id: Option<String>,
     activity: Option<String>,
     project_id: Option<String>,
     temporary: bool,
@@ -258,7 +259,7 @@ impl Drop for ActiveRun<'_> {
 }
 
 impl Engine {
-    fn connection(&self) -> Result<MutexGuard<'_, Connection>, String> {
+    pub(crate) fn connection(&self) -> Result<MutexGuard<'_, Connection>, String> {
         self.db.lock().map_err(|_| DATABASE.into())
     }
 

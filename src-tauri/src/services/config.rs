@@ -13,7 +13,7 @@ use serde_json::Value;
 /// Config `agents.<id>` is honored ONLY for these PTY adapters. Any other id
 /// (the SDK adapter `claude-agent-sdk`, or a typo) is dropped on parse — the SDK
 /// adapter injects the API key, so its program/args must never come from config.
-pub const PTY_AGENT_IDS: &[&str] = &["claude-code", "codex", "gemini"];
+pub const PTY_AGENT_IDS: &[&str] = &["claude-code", "codex", "gemini", "custom"];
 pub const DEFAULT_FONT_SIZE: u16 = 13;
 const MAX_BYTES: u64 = 64 * 1024;
 
@@ -22,7 +22,7 @@ pub fn valid_font_size(n: u64) -> bool {
     FONT_SIZE_RANGE.contains(&n)
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentConfig {
     pub bin: Option<String>,
     pub args: Vec<String>,
@@ -36,7 +36,10 @@ pub struct TerminalConfig {
 
 impl Default for TerminalConfig {
     fn default() -> Self {
-        Self { font_size: DEFAULT_FONT_SIZE, theme: default_theme() }
+        Self {
+            font_size: DEFAULT_FONT_SIZE,
+            theme: default_theme(),
+        }
     }
 }
 
@@ -50,12 +53,25 @@ pub struct Config {
 /// Kept in sync with the JS seed in `src/stores/appConfig.ts`.
 pub fn default_theme() -> BTreeMap<String, String> {
     [
-        ("background", "#000000"), ("foreground", "#cccccc"), ("cursor", "#ffffff"),
-        ("black", "#000000"), ("red", "#cd3131"), ("green", "#0dbc79"), ("yellow", "#e5e510"),
-        ("blue", "#2472c8"), ("magenta", "#bc3fbc"), ("cyan", "#11a8cd"), ("white", "#e5e5e5"),
-        ("brightBlack", "#666666"), ("brightRed", "#f14c4c"), ("brightGreen", "#23d18b"),
-        ("brightYellow", "#f5f543"), ("brightBlue", "#3b8eea"), ("brightMagenta", "#d670d6"),
-        ("brightCyan", "#29b8db"), ("brightWhite", "#ffffff"),
+        ("background", "#000000"),
+        ("foreground", "#cccccc"),
+        ("cursor", "#ffffff"),
+        ("black", "#000000"),
+        ("red", "#cd3131"),
+        ("green", "#0dbc79"),
+        ("yellow", "#e5e510"),
+        ("blue", "#2472c8"),
+        ("magenta", "#bc3fbc"),
+        ("cyan", "#11a8cd"),
+        ("white", "#e5e5e5"),
+        ("brightBlack", "#666666"),
+        ("brightRed", "#f14c4c"),
+        ("brightGreen", "#23d18b"),
+        ("brightYellow", "#f5f543"),
+        ("brightBlue", "#3b8eea"),
+        ("brightMagenta", "#d670d6"),
+        ("brightCyan", "#29b8db"),
+        ("brightWhite", "#ffffff"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -77,7 +93,10 @@ pub fn pick_program(env_override: Option<&str>, cfg_bin: Option<&str>, default: 
 /// Spawn argv: adapter base args, then config extra args (owned, order preserved).
 #[cfg(test)]
 pub fn spawn_args(base: &[&str], cfg_args: &[String]) -> Vec<String> {
-    base.iter().map(|s| s.to_string()).chain(cfg_args.iter().cloned()).collect()
+    base.iter()
+        .map(|s| s.to_string())
+        .chain(cfg_args.iter().cloned())
+        .collect()
 }
 
 /// Parse config JSON leniently: valid JSON object → extract known fields, bad
@@ -114,9 +133,15 @@ pub fn parse(contents: &str) -> (Config, Option<String>) {
                 let args = a
                     .get("args")
                     .and_then(Value::as_array)
-                    .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
                     .unwrap_or_default();
-                cfg.agents.insert((*id).to_string(), AgentConfig { bin, args });
+                cfg.agents
+                    .insert((*id).to_string(), AgentConfig { bin, args });
             }
         }
     }
@@ -202,7 +227,10 @@ pub fn read_config_at(path: &Path) -> (Config, Option<String>) {
         Ok(None) => (Config::default(), None), // absent
         Ok(Some(s)) if s.trim().is_empty() => (Config::default(), None),
         Ok(Some(s)) => parse(&s),
-        Err(e) => (Config::default(), Some(format!("config.json {}; using defaults.", e.msg()))),
+        Err(e) => (
+            Config::default(),
+            Some(format!("config.json {}; using defaults.", e.msg())),
+        ),
     }
 }
 
@@ -225,7 +253,7 @@ pub struct EditConfig {
     pub font_size: u16,
 }
 
-/// Project the parsed config into the form's editable shape: all 3 PTY ids
+/// Project the parsed config into the form's editable shape: all PTY ids
 /// (present → file values, absent → empty) + the effective font size.
 pub fn edit_view(cfg: &Config) -> (BTreeMap<String, AgentEdit>, u16) {
     let agents = PTY_AGENT_IDS
@@ -331,7 +359,11 @@ pub fn merge_edits(raw: &str, edits: &EditConfig) -> Result<String, String> {
 pub fn read_config_raw(path: &Path) -> Result<String, String> {
     match read_guarded(path) {
         Ok(None) => Ok("{}".to_string()),
-        Ok(Some(s)) => Ok(if s.trim().is_empty() { "{}".to_string() } else { s }),
+        Ok(Some(s)) => Ok(if s.trim().is_empty() {
+            "{}".to_string()
+        } else {
+            s
+        }),
         Err(e) => Err(format!("config.json {}.", e.msg())),
     }
 }
@@ -340,7 +372,9 @@ pub fn read_config_raw(path: &Path) -> Result<String, String> {
 /// the same dir + rename. Creates the parent dir. Removes the temp on any error.
 pub fn write_config_atomic(path: &Path, contents: &str) -> Result<(), String> {
     use std::io::Write;
-    let parent = path.parent().ok_or_else(|| "invalid config path".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "invalid config path".to_string())?;
     std::fs::create_dir_all(parent).map_err(|e| format!("failed to create config dir: {e}"))?;
     let tmp = parent.join(format!("config.json.{}.tmp", crate::util::new_id()));
     let mut f = std::fs::OpenOptions::new()
@@ -379,6 +413,9 @@ pub fn save_at(path: &Path, edits: &EditConfig) -> Result<TerminalConfig, String
     let merged = merge_edits(&raw, edits)?;
     if merged.len() as u64 > MAX_BYTES {
         return Err("config.json would exceed 64 KiB; shorten the args.".to_string());
+    }
+    for edit in edits.agents.values() {
+        crate::mcp::validate_agent_args(edit.bin.as_deref(), &edit.args)?;
     }
     write_config_atomic(path, &merged)?;
     let (cfg, _warning) = read_config_at(path); // cap above makes a warning here unreachable
@@ -440,7 +477,11 @@ mod tests {
 
     #[test]
     fn merge_guards_nested_non_objects_without_panic() {
-        for raw in [r#"{"terminal":5}"#, r#"{"agents":[]}"#, r#"{"agents":{"codex":5}}"#] {
+        for raw in [
+            r#"{"terminal":5}"#,
+            r#"{"agents":[]}"#,
+            r#"{"agents":{"codex":5}}"#,
+        ] {
             let v = merged(raw, &ed(14, &[("codex", Some("/c"), &["--a"])]));
             assert_eq!(v["terminal"]["fontSize"], 14);
             assert_eq!(v["agents"]["codex"]["bin"], "/c");
@@ -454,7 +495,10 @@ mod tests {
             &ed(13, &[("codex", Some("   "), &["--a", "  ", " b c "])]),
         );
         assert!(v["agents"]["codex"].get("bin").is_none());
-        assert_eq!(v["agents"]["codex"]["args"], serde_json::json!(["--a", "b c"]));
+        assert_eq!(
+            v["agents"]["codex"]["args"],
+            serde_json::json!(["--a", "b c"])
+        );
     }
 
     #[test]
@@ -476,7 +520,8 @@ mod tests {
         assert_eq!(agents["codex"].bin.as_deref(), Some("/c"));
         assert_eq!(agents["claude-code"].bin, None);
         assert!(agents["gemini"].args.is_empty());
-        assert_eq!(agents.len(), 3);
+        assert_eq!(agents.len(), 4);
+        assert_eq!(agents["custom"].bin, None);
     }
 
     #[test]
@@ -561,7 +606,10 @@ mod tests {
     #[test]
     fn spawn_args_appends_after_a_nonempty_base_in_order() {
         let cfg = vec!["--model".to_string(), "sonnet".to_string()];
-        assert_eq!(spawn_args(&["--foo"], &cfg), vec!["--foo", "--model", "sonnet"]);
+        assert_eq!(
+            spawn_args(&["--foo"], &cfg),
+            vec!["--foo", "--model", "sonnet"]
+        );
         assert_eq!(spawn_args(&[], &cfg), vec!["--model", "sonnet"]);
         assert_eq!(spawn_args(&["--foo"], &[]), vec!["--foo"]);
     }
@@ -583,8 +631,12 @@ mod tests {
 
     #[test]
     fn parse_lenient_one_bad_field_keeps_the_good_ones_no_warning() {
-        let (cfg, w) = parse(r#"{"agents":{"codex":{"args":["-x"]}},"terminal":{"fontSize":"big"}}"#);
-        assert_eq!(cfg.agents.get("codex").unwrap().args, vec!["-x".to_string()]);
+        let (cfg, w) =
+            parse(r#"{"agents":{"codex":{"args":["-x"]}},"terminal":{"fontSize":"big"}}"#);
+        assert_eq!(
+            cfg.agents.get("codex").unwrap().args,
+            vec!["-x".to_string()]
+        );
         assert_eq!(cfg.terminal.font_size, DEFAULT_FONT_SIZE);
         assert!(w.is_none());
     }
@@ -593,7 +645,10 @@ mod tests {
     fn parse_font_size_bounds() {
         for bad in ["5", "73", "0", "-1", "12.5", "\"big\""] {
             let (cfg, _) = parse(&format!(r#"{{"terminal":{{"fontSize":{bad}}}}}"#));
-            assert_eq!(cfg.terminal.font_size, DEFAULT_FONT_SIZE, "fontSize {bad} should default");
+            assert_eq!(
+                cfg.terminal.font_size, DEFAULT_FONT_SIZE,
+                "fontSize {bad} should default"
+            );
         }
         for ok in [6u16, 13, 72] {
             let (cfg, _) = parse(&format!(r#"{{"terminal":{{"fontSize":{ok}}}}}"#));
@@ -603,7 +658,8 @@ mod tests {
 
     #[test]
     fn parse_theme_partial_merge_drops_non_strings_keeps_defaults() {
-        let (cfg, _) = parse(r##"{"terminal":{"theme":{"background":"#123456","red":42,"custom":"#abc"}}}"##);
+        let (cfg, _) =
+            parse(r##"{"terminal":{"theme":{"background":"#123456","red":42,"custom":"#abc"}}}"##);
         assert_eq!(cfg.terminal.theme.get("background").unwrap(), "#123456");
         assert_eq!(cfg.terminal.theme.get("green").unwrap(), "#0dbc79");
         assert_eq!(cfg.terminal.theme.get("red").unwrap(), "#cd3131"); // non-string dropped, default kept
@@ -689,7 +745,10 @@ mod tests {
         let r = save_at(&link, &ed(16, &[]));
         assert!(r.unwrap_err().contains("regular file"));
         assert_eq!(std::fs::read(&target).unwrap(), before);
-        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&target);
     }
@@ -732,7 +791,13 @@ mod tests {
     #[test]
     fn merge_all_empty_edit_writes_no_stub_but_cleans_existing_entry() {
         // No stub: an untouched form for an agent the file doesn't mention.
-        let v = merged("{}", &ed(13, &[("codex", None, &[]), ("gemini", Some("  "), &["", " "])]));
+        let v = merged(
+            "{}",
+            &ed(
+                13,
+                &[("codex", None, &[]), ("gemini", Some("  "), &["", " "])],
+            ),
+        );
         assert!(v.get("agents").is_none());
         // Existing entry: bin/args cleared, unknown keys inside it preserved.
         let v = merged(

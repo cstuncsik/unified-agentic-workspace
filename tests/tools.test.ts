@@ -302,3 +302,40 @@ it("preserves the original argument text for engine validation and never retries
     input: expect.objectContaining({ argumentsText: null, arguments: null, permission: "ask" }),
   });
 });
+
+it("shows literal before and after text and never replays a coding action", async () => {
+  const ipc = vi.fn();
+  mockIPC(ipc);
+  const call = {
+    ...request,
+    name: "git_commit",
+    label: "Commit changes",
+    destination: "harbor · /repo",
+    arguments: {
+      request: { message: "Change route" },
+      review: {
+        author: "Jordan",
+        email: "author@example.test",
+        changes: [
+          {
+            path: "harbor.txt",
+            before: { text: "Old", mode: "100644" },
+            after: { text: "<img src='bad'>", mode: "100644" },
+          },
+        ],
+      },
+      snapshot: "pinned",
+    },
+  };
+  const ui = mount(ToolAction, { props: { call, active: true } });
+  const review = ui.get('[data-testid="coding-review"]');
+  expect(review.text()).toContain("Change route");
+  expect(review.text()).toContain("Unrelated staging stays intact");
+  expect(review.text()).toContain("Old");
+  expect(review.text()).toContain("<img src='bad'>");
+  expect(review.find("img").exists()).toBe(false);
+  await ui.setProps({ call: { ...call, status: "completed" }, active: false });
+  expect(ui.find('[data-testid="approve-tool"]').exists()).toBe(false);
+  await ui.get("summary").trigger("click");
+  expect(ipc).not.toHaveBeenCalled();
+});

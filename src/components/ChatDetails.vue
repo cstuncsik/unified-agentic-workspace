@@ -5,7 +5,10 @@ import type { Usage } from "../types/chat";
 import MemoryView from "./MemoryView.vue";
 import ContextInspector from "./ContextInspector.vue";
 import { useChatStore } from "../stores/chat";
-import { Brain, Layers, X } from "@lucide/vue";
+import CheckoutPanel from "./CheckoutPanel.vue";
+import { defineAsyncComponent } from "vue";
+import { useCheckouts } from "../stores/checkouts";
+import { GitBranch, Brain, Layers, X } from "@lucide/vue";
 import { hint, shortcuts } from "../shortcuts";
 
 const props = defineProps<{ draft: string; usage?: Usage }>();
@@ -14,8 +17,17 @@ const words = computed(() => props.draft.match(/\S+/gu)?.length ?? 0);
 const characters = computed(() => Array.from(props.draft).length);
 const close = ref<HTMLButtonElement>();
 const chat = useChatStore();
-const memory = ref(false);
-defineExpose({ focus: () => close.value?.focus() });
+const AgentPanel = defineAsyncComponent(() => import("./agents/AgentPanel.vue"));
+const checkouts = useCheckouts();
+const tab = ref<"context" | "memory" | "git">("context");
+const gitTab = ref<HTMLButtonElement>();
+defineExpose({
+  focus: () => close.value?.focus(),
+  git: () => {
+    tab.value = "git";
+    gitTab.value?.focus();
+  },
+});
 </script>
 
 <template>
@@ -37,23 +49,41 @@ defineExpose({ focus: () => close.value?.focus() });
       <button
         class="re-button"
         data-variant="ghost"
-        :aria-pressed="!memory"
+        :aria-pressed="tab === 'context'"
         aria-label="Context"
-        @click="memory = false"
+        @click="tab = 'context'"
       >
         <Layers :size="15" /> Context
       </button>
       <button
         class="re-button"
         data-variant="ghost"
-        :aria-pressed="memory"
+        :aria-pressed="tab === 'memory'"
         aria-label="Memory"
-        @click="memory = true"
+        @click="tab = 'memory'"
       >
         <Brain :size="15" /> Memory
       </button>
+      <button
+        v-if="chat.current && !chat.summary?.temporary"
+        ref="gitTab"
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="tab === 'git'"
+        @click="tab = 'git'"
+      >
+        <GitBranch :size="15" />Git
+      </button>
     </nav>
-    <MemoryView v-if="memory" :key="chat.current?.id" />
+    <template v-if="tab === 'git' && chat.current && !chat.summary?.temporary">
+      <CheckoutPanel :chat-id="chat.current.id" :key="chat.current.id" />
+      <AgentPanel
+        v-if="checkouts.active"
+        :chat="chat.current.id"
+        :key="chat.current.id + checkouts.active.id"
+      />
+    </template>
+    <MemoryView v-else-if="tab === 'memory'" :key="chat.current?.id" />
     <template v-else>
       <ContextInspector />
       <h3>Current draft</h3>
@@ -126,6 +156,7 @@ nav {
   background: var(--re-color-bg-muted);
 }
 nav button {
+  min-width: 0;
   flex: 1;
   font-size: 13px;
   height: 31px;

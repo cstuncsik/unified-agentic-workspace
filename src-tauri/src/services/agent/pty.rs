@@ -3,7 +3,7 @@
 //! to persistence + event emission; this file stays free of Tauri/DB so the read
 //! loop and spawn are unit-testable.
 //!
-//! Legacy adapter fixture. A future caller must resolve executables on demand.
+//! The caller resolves and verifies executables on demand.
 
 use std::io::Read;
 use std::path::Path;
@@ -37,10 +37,18 @@ pub fn spawn(
 ) -> Result<Spawned, String> {
     let pty_system = native_pty_system();
     let pair = pty_system
-        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+        .openpty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
         .map_err(|e| format!("failed to open pty: {e}"))?;
 
     let mut cmd = CommandBuilder::new(program);
+    cmd.env_clear();
+    #[cfg(unix)]
+    cmd.env("PATH", "/usr/bin:/bin");
     cmd.args(args);
     cmd.cwd(cwd);
     cmd.env("TERM", "xterm-256color");
@@ -51,30 +59,31 @@ pub fn spawn(
         cmd.env(key, value);
     }
 
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| {
-            format!(
-                "failed to start agent '{program}': {e}\n\
+    // Allocate the I/O handles first. Failure after spawn must never orphan a child.
+    let reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|_| "Could not read the terminal.")?;
+    let writer = pair
+        .master
+        .take_writer()
+        .map_err(|_| "Could not write to the terminal.")?;
+    let child = pair.slave.spawn_command(cmd).map_err(|e| {
+        format!(
+            "failed to start agent '{program}': {e}\n\
                  If '{program}' is installed, set UAW_AGENT_BIN to its full path."
-            )
-        })?;
+        )
+    })?;
     // Drop the slave so the reader hits EOF when the child exits.
     drop(pair.slave);
 
     let killer = child.clone_killer();
-    let reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|e| format!("failed to read pty: {e}"))?;
-    let writer = pair
-        .master
-        .take_writer()
-        .map_err(|e| format!("failed to write pty: {e}"))?;
-
     Ok(Spawned {
-        handle: PtyHandle { writer, master: pair.master, killer },
+        handle: PtyHandle {
+            writer,
+            master: pair.master,
+            killer,
+        },
         reader,
         child,
     })
@@ -108,8 +117,8 @@ mod tests {
     #[test]
     fn spawn_runs_a_command_in_a_pty_and_exits() {
         let dir = std::env::temp_dir();
-        let mut spawned = spawn("sh", &["-c", "printf RUNOK"], &dir, &[], 80, 24)
-            .expect("spawn sh in pty");
+        let mut spawned =
+            spawn("sh", &["-c", "printf RUNOK"], &dir, &[], 80, 24).expect("spawn sh in pty");
         let mut out: Vec<u8> = Vec::new();
         pump(spawned.reader, |chunk| out.extend_from_slice(chunk));
         let status = spawned.child.wait().expect("child waits");
@@ -119,9 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn spawn_env_overrides_inherited_parent_var() {
-        // The child inherits the parent env; an injected var of the same name must
-        // win (the security-critical property for key injection).
+    fn explicit_environment_is_used_instead_of_parent_values() {
         std::env::set_var("UAW_SPAWN_PROBE", "PARENT_LEAK");
         let dir = std::env::temp_dir();
         let mut spawned = spawn(

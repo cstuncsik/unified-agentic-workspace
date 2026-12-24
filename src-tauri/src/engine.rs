@@ -17,6 +17,7 @@ const APP_IDENTIFIER: &str = "io.n8n.uaw";
 
 /// All paths are derived from a single root. In particular, the old per-file
 /// environment overrides must never point a new process at 0.1 data.
+#[derive(Clone)]
 pub struct Profile {
     root: PathBuf,
     #[cfg(any(debug_assertions, test))]
@@ -58,6 +59,11 @@ impl Profile {
         let mut profile = Self::under(app_data)?;
         profile.isolated = true;
         Ok(profile)
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn is_isolated(&self) -> bool {
+        self.isolated
     }
 
     pub fn database(&self) -> PathBuf {
@@ -127,10 +133,11 @@ impl Drop for DesktopWriter {
 
 pub struct Engine {
     profile: Profile,
-    pub(crate) db: Mutex<Connection>,
+    pub(crate) db: std::sync::Arc<Mutex<Connection>>,
     pub(crate) accounts_lock: Mutex<()>,
     pub(crate) active: crate::chat::ActiveRuns,
     pub(crate) file_permits: tokio::sync::Semaphore,
+    pub(crate) agents: crate::agents::Registry,
     _writer: DesktopWriter,
 }
 
@@ -153,10 +160,11 @@ impl Engine {
         crate::chat::recover(&mut db)?;
         Ok(Self {
             profile,
-            db: Mutex::new(db),
+            db: std::sync::Arc::new(Mutex::new(db)),
             accounts_lock: Mutex::new(()),
             active: Default::default(),
             file_permits: tokio::sync::Semaphore::new(2),
+            agents: Default::default(),
             _writer: writer,
         })
     }
@@ -170,7 +178,15 @@ impl Engine {
     }
 
     pub(crate) fn save_config(&self, edits: &EditConfig) -> Result<TerminalConfig, String> {
-        config::save_at(&self.profile.config(), edits)
+        let previous = self.read_config().0.agents;
+        let saved = config::save_at(&self.profile.config(), edits)?;
+        if self.read_config().0.agents != previous {
+            self.agents.invalidate();
+            self.connection()?
+                .execute("UPDATE local_profile SET policy=policy+1", [])
+                .map_err(|_| "Reopen UAW to restore coding permissions.")?;
+        }
+        Ok(saved)
     }
 }
 

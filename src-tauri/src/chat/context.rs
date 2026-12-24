@@ -416,10 +416,9 @@ impl Plan {
                 opts.catalog(
                     db,
                     &account,
-                    &input.model,
+                    input,
                     review.project_id.clone(),
                     review.membership_revision,
-                    input.fresh || input.fresh_from.is_some(),
                 )
             })
             .transpose()?;

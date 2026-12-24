@@ -11,6 +11,7 @@ import {
   control,
   input,
   model,
+  openNewChat,
   review,
   submit,
   test,
@@ -222,8 +223,9 @@ describe("multi-provider conversation", () => {
   });
 
   it("recovers an active checkpoint without resending and keeps edit and retry variants", async () => {
-    await $("button*=New chat").click();
+    await openNewChat();
     await model().selectByVisibleText("claude-sonnet-4-6 · Field notes");
+    await expect(model()).toHaveValue(expect.stringContaining("claude-sonnet-4-6"));
     await submit("Try a different walking route");
     await $('article[data-status="streaming"] .reply').waitForDisplayed();
     const count = calls.length;

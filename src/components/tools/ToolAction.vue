@@ -18,6 +18,7 @@ import { decideTool, openSource } from "../../api/tools";
 import { useChatStore } from "../../stores/chat";
 import type { Action } from "../../types/tools";
 import { delegated, findings, literal, toolJson } from "../../utils/tools";
+import CodingReview from "./CodingReview.vue";
 import ChatUsage from "../ChatUsage.vue";
 
 const props = defineProps<{ call: Action; active: boolean }>();
@@ -66,6 +67,13 @@ const citations = computed(() =>
 );
 const task = computed(() => delegated(props.call));
 const result = computed(() => findings(props.call));
+const coding = computed(
+  () =>
+    props.call.canApprove &&
+    ["patch_file", "git_commit", "read_file", "git_diff", "run_tests", "run_command"].includes(
+      props.call.name,
+    ),
+);
 const argumentsText = computed(() => toolJson(props.call.arguments));
 
 async function decide(approve: boolean) {
@@ -115,13 +123,13 @@ async function open(url: string) {
           <div>
             <dt>Destination</dt>
             <dd>
-              <bdi>{{ call.destination }}</bdi>
+              <bdi>{{ literal(call.destination) }}</bdi>
             </dd>
           </div>
           <div>
             <dt>Permission</dt>
             <dd>
-              <bdi>{{ call.scope }}</bdi> · Policy {{ call.policy }}
+              <bdi>{{ literal(call.scope) }}</bdi> · Policy {{ call.policy }}
             </dd>
           </div>
           <div v-if="call.name.startsWith('mcp_')">
@@ -131,6 +139,20 @@ async function open(url: string) {
         </dl>
         <div data-testid="tool-arguments">
           <template v-if="task">
+            <dl v-if="task.checkout">
+              <div>
+                <dt>Checkout</dt>
+                <dd>{{ literal(task.checkout) }}</dd>
+              </div>
+              <div v-if="task.agent">
+                <dt>Identity</dt>
+                <dd>{{ literal(task.agent.identity) }} · Local agent · One request</dd>
+              </div>
+              <div v-if="task.agent">
+                <dt>Launch</dt>
+                <dd>{{ toolJson([task.agent.program, ...task.agent.args]) }}</dd>
+              </div>
+            </dl>
             <h4>Message to child</h4>
             <p class="output" tabindex="0">{{ literal(task.message) }}</p>
             <dl>
@@ -165,6 +187,7 @@ async function open(url: string) {
             </summary>
             <pre tabindex="0">{{ argumentsText }}</pre>
           </details>
+          <CodingReview v-else-if="coding" :call="call" />
           <template v-else>
             <h4>Arguments</h4>
             <pre tabindex="0">{{ argumentsText }}</pre>
@@ -192,6 +215,9 @@ async function open(url: string) {
           </p>
           <p v-else-if="call.name === 'handoff'">
             Approving sends the displayed findings to the parent’s model.
+          </p>
+          <p v-else-if="coding">
+            Approve once in the displayed checkout. The model receives the result.
           </p>
           <p v-else>
             Approving sends these arguments to the destination and shares its result with the model.
@@ -240,7 +266,9 @@ async function open(url: string) {
           ? "Needs approval"
           : child.activity === "waiting"
             ? "Waiting"
-            : "Running"
+            : child.activity === "writer"
+              ? "Queued"
+              : "Running"
       }}</small>
       <ArrowUpRight :size="15" />
     </button>
@@ -348,6 +376,8 @@ dt {
   flex: none;
 }
 dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 12px;
   white-space: pre-wrap;
 }

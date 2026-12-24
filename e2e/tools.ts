@@ -69,6 +69,49 @@ function model(request: Request, res: ServerResponse, stopped: () => void) {
     finish("tool_calls");
   }
   send({ reasoning_content: "private-reasoning" });
+  if (prompt === "Update the harbor guide") {
+    if (!results.length)
+      return propose({
+        name: "patch_file",
+        arguments: { path: "harbor.txt", before: "Pier 4", after: "Pier 6" },
+      });
+    if (results.length === 1)
+      return propose({
+        name: "delegate",
+        arguments: {
+          goal: "Review the wording “Departure from Pier 6”",
+          context: [0],
+          checkout: "current",
+          agent: "custom",
+          tools: [],
+          requests: 1,
+          seconds: 45,
+        },
+      });
+    return answer(
+      data.includes("verified")
+        ? "The harbor guide now lists **Pier 6**. The local agent checked the change."
+        : "Review pending.",
+    );
+  }
+  if (prompt === "Test and commit the change") {
+    if (!results.length)
+      return propose({ name: "run_tests", arguments: { program: "/bin/sh", args: ["verify.sh"] } });
+    if (results.length === 1)
+      return propose({
+        name: "git_commit",
+        arguments: { paths: ["harbor.txt"], message: "Update the departure pier" },
+      });
+    return answer("The route check passed. The guide is committed.");
+  }
+  if (prompt === "Wait for the tide" || prompt === "Queue a second writer") {
+    if (!results.length)
+      return propose({
+        name: "run_command",
+        arguments: { program: "/bin/sleep", args: [prompt === "Wait for the tide" ? "90" : "0"] },
+      });
+    return answer("Checkout available.");
+  }
   if (prompt.includes("Check the night ferry")) {
     res.once("close", stopped);
     send({ content: "Reading the timetable" });

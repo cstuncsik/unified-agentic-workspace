@@ -6,6 +6,8 @@ import { useChatStore } from "../stores/chat";
 import { useLibraryStore } from "../stores/library";
 import { useConfirm } from "../composables/useConfirm";
 import type { Library } from "../types/library";
+import CheckoutPanel from "./CheckoutPanel.vue";
+import { invoke } from "@tauri-apps/api/core";
 import FileShelf from "./FileShelf.vue";
 
 const props = defineProps<{ id: string | null }>();
@@ -19,6 +21,19 @@ const instructions = ref("");
 const original = shallowRef<Library>();
 const error = ref("");
 const busy = ref(false);
+const policy = ref("");
+async function coding(mode?: string) {
+  if (!props.id) return;
+  busy.value = true;
+  try {
+    policy.value = await invoke<string>("coding_policy", { project: props.id, mode });
+  } catch {
+    error.value = "Couldn’t verify coding permissions. Reopen this project.";
+    policy.value = "";
+  } finally {
+    busy.value = false;
+  }
+}
 const ready = computed(() => !props.id || Boolean(original.value?.project));
 const dirty = computed(
   () =>
@@ -40,6 +55,7 @@ async function load() {
 onMounted(async () => {
   dialog.value?.showModal();
   await load();
+  await coding();
   const project = original.value?.project;
   if (!project) return;
   name.value = project.name;
@@ -157,6 +173,27 @@ async function open(id: string) {
           </label>
           <p>Applies to every chat in this project. Review what’s shared before sending.</p>
         </form>
+        <template v-if="id">
+          <label
+            >Project coding access
+            <select
+              class="re-input"
+              data-testid="project-coding"
+              :value="policy"
+              :disabled="locked || !policy"
+              @change="coding(($event.target as HTMLSelectElement).value)"
+            >
+              <option value="off">Off</option>
+              <option value="inspect">Inspection only</option>
+              <option value="ask">Ask before each action</option>
+            </select>
+          </label>
+          <p>
+            Applies immediately to native tools and agent launches. New chats share the selected
+            checkout.
+          </p>
+          <CheckoutPanel :project-id="id" />
+        </template>
         <template v-if="id && original">
           <h3>Shared files</h3>
           <FileShelf :project-id="id" :files="original.files" @change="load" />

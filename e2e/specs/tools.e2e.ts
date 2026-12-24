@@ -7,6 +7,7 @@ import {
   control,
   model,
   open,
+  openNewChat,
   review,
   row,
   saved,
@@ -96,7 +97,7 @@ describe("tools, policy and delegated research", () => {
     await capture("tool-transfer");
     await review().$("button=Cancel").click();
     expect(fixture.requests).toHaveLength(2);
-    await $("button*=New chat").click();
+    await openNewChat();
   });
   it("runs two approved children, denies an out-of-scope search and stops only the grandchild", async () => {
     await model().selectByVisibleText("qwen3 · Home");

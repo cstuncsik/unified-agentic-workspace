@@ -261,8 +261,9 @@ impl Engine {
         let tx = db.transaction().map_err(|_| DATABASE)?;
         let id = new_id();
         changed(tx.execute(
-            "INSERT INTO conversations(id,updated_at,project_id,temporary,draft,draft_selection)
-             SELECT ?1,?2,?3,?4,iif(?5,new_draft,''),iif(?5,new_draft_selection,'') FROM local_profile",
+            "INSERT INTO conversations(id,updated_at,project_id,temporary,draft,draft_selection,checkout_id)
+             SELECT ?1,?2,?3,?4,iif(?5,new_draft,''),iif(?5,new_draft_selection,''),
+                    CASE WHEN NOT ?4 THEN (SELECT checkout_id FROM projects WHERE id=?3) END FROM local_profile",
             params![id,now_rfc3339(),project,temporary,adopt_draft]))?;
         if adopt_draft {
             changed(tx.execute(

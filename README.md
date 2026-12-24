@@ -1,6 +1,6 @@
 # UAW · Unified Agentic Workspace
 
-**0.6 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_6.md)
+**0.7 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_7.md)
 
 UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, LM Studio and custom OpenAI-compatible servers. Open the app without a provider key, repository, Git, Node or agent CLI. Type a draft locally or resume a saved chat from Recents.
 
@@ -36,7 +36,18 @@ Choose **Test & discover** on an MCP connection. Select a project or standalone 
 
 Open **Tools and limits** in the composer for the next message. Select search, enabled MCP tools or **Allow delegation**. Review the destination and content. Each delegated task needs approval for its goal, selected text, account, model and subset of tools. Returning findings across accounts or endpoints also needs review. Open a child from the activity tree to inspect its work or stop it and its active descendants. Independent chats and sibling tasks can continue.
 
-Time, model requests, concurrency, child count and depth are shared across the run. A hard USD cap is available for `gpt-4o-mini` at the standard OpenAI endpoint with search and MCP off. UAW reserves a full request before sending. See the [pricing assumptions and limits](docs/v1/VERIFICATION_0_6.md#shared-limits). Stopping cannot undo work already dispatched. Check any uncertain outcome at the destination before retrying.
+Time, model requests, concurrency, child count and depth are shared across the run. A hard USD cap is available for `gpt-4o-mini` at the standard OpenAI endpoint with search, MCP, command execution and installed agents off. UAW reserves a full request before sending. See the [pricing assumptions and limits](docs/v1/VERIFICATION_0_6.md#shared-limits). Stopping cannot undo work already dispatched. Check any uncertain outcome at the destination before retrying.
+
+## Work on code
+
+1. Open **Git** in the chat header. Attach the absolute path to a local checkout. Select an existing checkout or choose a base branch and create a worktree. A project can set a default checkout for new chats. A child or fork starts with the parent’s checkout.
+2. Choose **Tools and limits → Coding tools** for one send. Start with inspection, add patches and commits, or allow proposals for commands and tests. Every action needs your approval. The project can limit access further. Review the exact arguments, changes and destination. Commands and tests run with your OS privileges and can reach the network and files beyond the worktree.
+3. Use **Show diff** to inspect local changes. Commits require a repository-local Git name and email, a named branch and unstaged text files. UAW uses the reviewed contents, disables hooks and signing, and leaves unrelated staging intact. If an approval goes stale, inspect the new state and request a new proposal.
+4. Configure executables in **Settings → General**. Check capabilities under **Git → Installed agents** before opening a manual terminal. It uses the CLI’s own identity. A terminal can invoke user or repository configuration and tools. Close it with **Stop terminal**. Hiding the panel leaves it running.
+5. To delegate, enable delegation and review the proposed goal, checkout, context and tools. Use a model with native tools for edits. The [restricted local adapter](docs/v1/VERIFICATION_0_7.md#installed-agents) accepts one text request. Third-party CLIs without enforceable limits remain manual.
+6. For PR status, connect **Settings → GitHub** with a read token. This lets UAW look up repositories and branches for visible chats. Paste a GitHub.com PR link in the Git panel if lookup is ambiguous. Hover or focus the sidebar icon to inspect cached details, then activate it to visit GitHub.
+
+Archiving, moving or deleting a chat or project leaves branches and checkout directories intact. **Cleanup and recovery** can remove an unreferenced clean UAW worktree. If a previous writer’s exit is uncertain, verify that its processes stopped and inspect local changes before recovering write access.
 
 ## Find and branch conversations
 
@@ -62,7 +73,7 @@ Use **Search chats** to find a title or message, including archived chats and ea
 
 UAW creates `v1/` under the OS app-data directory for `io.n8n.uaw`. The shell starts fresh and leaves 0.1 data in place. The [engine](src-tauri/src/engine.rs) resolves `chat.sqlite`, `config.json`, attachments, transcripts and worktrees there. The [chat migrations](src-tauri/src/db/chat/) have their own history. Credentials have a separate `io.n8n.uaw.v1` service name. No keychain access is needed to start the shell.
 
-SQLite stores chats, drafts, fork snapshots, partial output, prompts, memories, file bytes, the local full-text index, connection settings, permission rules and tool history without application-level encryption. Keep private values out of arguments and ordinary environment variables. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing a model endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
+SQLite stores chats, drafts, fork snapshots, partial output, prompts, memories, file bytes, the local full-text index, connection settings, permission rules, checkout paths, PR summaries, reviewed changes and tool history without application-level encryption. Keep private values out of arguments and ordinary environment variables. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing a model endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
 
 Appearance applies immediately. **Save changes** writes executable paths, one argument per line and terminal font size. Saving preserves hand-edited `terminal.theme` colors and unknown fields. The old configuration remains separate.
 

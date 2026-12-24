@@ -120,7 +120,12 @@ pub fn find_adapter(id: &str) -> Option<AgentAdapter> {
 /// in RELEASE the bundled resource ONLY — never cwd (the agent-writable worktree, a
 /// script-hijack/key-exfil vector). A missing release resource -> a non-existent path ->
 /// spawn fails closed (the post-build assertion guarantees a correctly-bundled app has it).
-fn resolve_sidecar_script(env_var: &str, rel: &str, resource_dir: Option<&Path>, dev: bool) -> String {
+fn resolve_sidecar_script(
+    env_var: &str,
+    rel: &str,
+    resource_dir: Option<&Path>,
+    dev: bool,
+) -> String {
     if let Ok(v) = std::env::var(env_var) {
         let trimmed = v.trim();
         if !trimmed.is_empty() {
@@ -200,8 +205,13 @@ mod tests {
     fn pty_adapter_ids_match_the_config_allowlist() {
         // Guards a future PTY adapter being silently un-configurable: config.rs's
         // PTY_AGENT_IDS allowlist must stay in sync with the registry's "pty" adapters.
-        let mut pty_ids: Vec<_> =
-            adapters().iter().filter(|a| a.kind == "pty").map(|a| a.id).collect();
+        let mut pty_ids: Vec<_> = adapters()
+            .iter()
+            .filter(|a| a.kind == "pty")
+            .map(|a| a.id)
+            .collect();
+        // The custom executable has no implicit default in the legacy registry.
+        pty_ids.push("custom");
         let mut allowlist: Vec<_> = crate::services::config::PTY_AGENT_IDS.to_vec();
         pty_ids.sort_unstable();
         allowlist.sort_unstable();
@@ -242,25 +252,43 @@ mod tests {
 
         // release + Some(dir) with the file -> the resource path (FULL path, contains the dir).
         let r = resolve_sidecar_script(env_var, rel, Some(&res), false);
-        assert!(r.contains(&res_str), "release should use the resource dir: {r}");
+        assert!(
+            r.contains(&res_str),
+            "release should use the resource dir: {r}"
+        );
         assert!(r.ends_with("index.mjs"));
 
         // release + None -> a non-cwd sentinel (fail closed, never the worktree cwd).
         let r = resolve_sidecar_script(env_var, rel, None, false);
         assert!(!r.contains(&res_str));
-        assert!(r.starts_with("/nonexistent/"), "release+no-resource must fail closed: {r}");
+        assert!(
+            r.starts_with("/nonexistent/"),
+            "release+no-resource must fail closed: {r}"
+        );
 
         // dev -> cwd, ignores the resource dir.
-        let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let cwd = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         let r = resolve_sidecar_script(env_var, rel, Some(&res), true);
-        assert!(!r.contains(&res_str), "dev must use cwd, not the resource dir: {r}");
+        assert!(
+            !r.contains(&res_str),
+            "dev must use cwd, not the resource dir: {r}"
+        );
         assert!(r.starts_with(&cwd), "dev must use cwd: {r}");
         assert!(r.ends_with("index.mjs"));
 
         // env override wins over a present resource, in both modes.
         std::env::set_var(env_var, "/tmp/override.mjs");
-        assert_eq!(resolve_sidecar_script(env_var, rel, Some(&res), false), "/tmp/override.mjs");
-        assert_eq!(resolve_sidecar_script(env_var, rel, Some(&res), true), "/tmp/override.mjs");
+        assert_eq!(
+            resolve_sidecar_script(env_var, rel, Some(&res), false),
+            "/tmp/override.mjs"
+        );
+        assert_eq!(
+            resolve_sidecar_script(env_var, rel, Some(&res), true),
+            "/tmp/override.mjs"
+        );
         std::env::remove_var(env_var);
 
         let _ = fs::remove_dir_all(&res);

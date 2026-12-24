@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from "vue";
-import { Globe, Network, Server, Settings2, Wrench, X } from "@lucide/vue";
+import { useCheckouts } from "../../stores/checkouts";
+import { GitBranch, Globe, Network, Server, Settings2, Wrench, X } from "@lucide/vue";
 import { listIntegrations } from "../../api/tools";
 import { useChatStore } from "../../stores/chat";
 import { useLibraryStore } from "../../stores/library";
@@ -12,6 +13,10 @@ const library = useLibraryStore();
 const scope = chat.summary?.projectId ?? null;
 const projectName = scope ? library.byId.get(scope)?.name : null;
 const previous = chat.toolChoice?.options;
+const checkouts = useCheckouts();
+const mode = ref<"inspect" | "edit" | "execute" | "">(previous?.coding?.mode ?? "");
+const alternate = ref(previous?.coding?.alternate ?? null);
+const agent = ref(previous?.coding?.agent === "custom");
 const options = ref<RunOptions>({
   searchId: previous?.searchId ?? null,
   mcp: previous?.mcp ?? false,
@@ -43,6 +48,10 @@ const servers = computed(() =>
 const blocked = computed(
   () =>
     loading.value ||
+    (!!mode.value &&
+      (!checkouts.active ||
+        ((mode.value === "execute" || (agent.value && options.value.delegate)) &&
+          cap.value !== ""))) ||
     (options.value.searchId && !selected.value) ||
     (options.value.mcp && !servers.value.length) ||
     (options.value.delegate && (!options.value.limits.children || !options.value.limits.depth)),
@@ -64,7 +73,20 @@ function apply() {
   const provider = selected.value;
   chat.toolChoice = {
     projectId: scope,
-    options: { ...options.value, limits },
+    options: {
+      ...options.value,
+      limits,
+      ...(mode.value && checkouts.active
+        ? {
+            coding: {
+              mode: mode.value,
+              checkout: checkouts.active.id,
+              alternate: options.value.delegate ? alternate.value : null,
+              agent: options.value.delegate && agent.value ? "custom" : null,
+            },
+          }
+        : {}),
+    },
     search: provider ? provider.name + " · " + provider.server.endpoint : null,
   };
   emit("close");
@@ -149,11 +171,53 @@ function apply() {
         </p>
         <p>{{ i.tools.map((t) => t.name).join(", ") }}</p>
       </div>
+      <template v-if="checkouts.active">
+        <label class="row">
+          <span><GitBranch :size="16" />Coding tools</span>
+          <select data-testid="coding-mode" class="re-input" v-model="mode">
+            <option value="">Off</option>
+            <option value="inspect">Read files and diff</option>
+            <option value="edit">Also patch and commit</option>
+            <option value="execute">Also run commands and tests</option>
+          </select>
+        </label>
+        <p v-if="mode">
+          <bdi>{{ checkouts.active.path }}</bdi> · Review each action and share its result with the
+          model.
+        </p>
+        <p v-if="mode === 'execute'">
+          Commands and tests run with your OS privileges. They can access files outside this
+          checkout.
+        </p>
+      </template>
       <label class="row toggle">
         <span><Network :size="16" />Allow delegation</span>
         <input type="checkbox" data-testid="use-delegation" v-model="options.delegate" />
       </label>
       <p>Review each child’s goal, context, tools and destination before it starts.</p>
+      <template v-if="mode && options.delegate && checkouts.active">
+        <label class="row">
+          <span>Child checkout</span>
+          <select data-testid="alternate-checkout" class="re-input" v-model="alternate">
+            <option :value="null">Current only</option>
+            <option
+              v-for="other in checkouts.choices.filter((c) => c.id !== checkouts.active?.id)"
+              :key="other.id"
+              :value="other.id"
+            >
+              Also allow {{ other.branch ?? other.path }}
+            </option>
+          </select>
+        </label>
+        <label class="row toggle">
+          <span>Allow verified local agent</span>
+          <input data-testid="allow-agent" type="checkbox" v-model="agent" />
+        </label>
+        <p>
+          Check the custom agent in Git first. One text request, no tools. You review the exact
+          message and the return.
+        </p>
+      </template>
       <section>
         <h3>Shared limits</h3>
         <p>Limits apply to this run and all its children. They reset after sending.</p>
@@ -191,9 +255,9 @@ function apply() {
           Delegation requires at least one child and one nesting level.
         </p>
         <p v-if="cap !== ''">
-          Hard caps require gpt-4o-mini at the standard OpenAI endpoint with search and MCP off.
-          Each request reserves the maximum cost. To use time and request limits alone, clear this
-          field.
+          Hard caps require gpt-4o-mini at the standard OpenAI endpoint with search, MCP, installed
+          agents and command execution off. Each request reserves the maximum cost. To use time and
+          request limits alone, clear this field.
         </p>
       </section>
     </form>

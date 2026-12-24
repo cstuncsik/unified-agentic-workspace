@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from "vue";
-import { Cable, SlidersHorizontal, Wrench, X } from "@lucide/vue";
+import GithubSettings from "./github/GithubSettings.vue";
+import { GitPullRequest, Cable, SlidersHorizontal, Wrench, X } from "@lucide/vue";
 import { useAppConfigStore } from "../stores/appConfig";
 import { useConfirm } from "../composables/useConfirm";
 import type { EditConfig } from "../types/appConfig";
@@ -8,7 +9,7 @@ import ThemeToggle from "./ThemeToggle.vue";
 import ProvidersView from "./ProvidersView.vue";
 
 const ToolsView = defineAsyncComponent(() => import("./tools/ToolsView.vue"));
-type Section = "general" | "providers" | "tools";
+type Section = "general" | "providers" | "tools" | "github";
 const props = defineProps<{ providers?: boolean; tools?: boolean }>();
 const section = ref<Section>(props.tools ? "tools" : props.providers ? "providers" : "general");
 const toolsView = ref<InstanceType<typeof ToolsView>>();
@@ -23,6 +24,7 @@ const labels: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   gemini: "Gemini",
+  custom: "Custom",
 };
 const agentIds = ref<string[]>([]);
 const bins = ref<Record<string, string>>({});
@@ -151,8 +153,18 @@ async function save() {
       >
         <Wrench :size="16" /> Tools
       </button>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="section === 'github'"
+        data-testid="github-tab"
+        @click="switchTo('github')"
+      >
+        <GitPullRequest :size="16" />GitHub
+      </button>
     </nav>
-    <div v-if="section === 'tools'" class="re-dialog__body">
+    <div v-if="section === 'github'" class="re-dialog__body"><GithubSettings /></div>
+    <div v-else-if="section === 'tools'" class="re-dialog__body">
       <ToolsView ref="toolsView" />
     </div>
     <div v-else-if="section === 'providers'" class="re-dialog__body">
@@ -176,7 +188,10 @@ async function save() {
           />
         </div>
         <h3>External agents</h3>
-        <p>Leave the executable blank to use the default. Enter one argument per line.</p>
+        <p>
+          Use a trusted executable or leave a built-in blank for discovery. Enter one argument per
+          line. Keep credentials out of both fields.
+        </p>
         <div class="agents">
           <span></span><span>Executable</span><span>Arguments</span>
           <template v-for="id in agentIds" :key="id">
@@ -189,7 +204,9 @@ async function save() {
               spellcheck="false"
               autocorrect="off"
               autocapitalize="off"
-              :placeholder="id === 'claude-code' ? 'claude' : id"
+              :placeholder="
+                id === 'claude-code' ? 'claude' : id === 'custom' ? 'Absolute path' : id
+              "
               :aria-label="`${labels[id] ?? id} executable`"
               :data-testid="`bin-${id}`"
             />

@@ -55,6 +55,7 @@ export interface Chat {
 }
 
 export interface RecentChat {
+  checkoutId?: string | null;
   activity?: Activity | null;
   projectId: string | null;
   temporary: boolean;
