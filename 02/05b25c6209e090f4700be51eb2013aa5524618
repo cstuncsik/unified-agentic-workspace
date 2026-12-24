@@ -1,0 +1,26 @@
+CONTRIBUTING.md
+  h_185149a9116e02 45
+docs/v1/INSTALLED_1_0.md
+  h_185149a9116e02 5-15
+docs/v1/LICENSES_1_0.md
+  h_185149a9116e02 55-66
+docs/v1/VERIFICATION_1_0.md
+  h_185149a9116e02 16,18,27-28,47-48,74-75
+scripts/release/build.mjs
+  h_185149a9116e02 21,62,67,95-100
+scripts/release/manifest.test.mjs
+  h_185149a9116e02 19,44-72
+scripts/release/rust-notices.mjs
+  h_185149a9116e02 24-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0205b25c6209e090f4700be51eb2013aa5524618",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
