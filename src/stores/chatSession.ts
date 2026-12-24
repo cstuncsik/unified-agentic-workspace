@@ -2,6 +2,7 @@ import { shallowReactive } from "vue";
 import type { Chat, Draft } from "../types/chat";
 import type { Limits } from "../types/tools";
 import { saveDraft } from "../api/chat";
+import { draftWriter } from "./draftWriter";
 
 // The draft's opaque selection used to contain only the model key. Store
 // numeric limits with it, never a server, tool choice or permission.
@@ -37,46 +38,28 @@ export function chatSession(chat: Chat | null = null, draft = chat?.draft) {
     stopping: false,
   });
 
-  // Start immediately. If typing outpaces SQLite, coalesce intermediate
-  // keystrokes, keeping one writer per draft and flushing before navigation.
-  let writing: Promise<void> | undefined;
-  let queued: Draft | undefined;
   const failed = "Couldn’t save the draft. Check your storage and try again.";
-
-  function write() {
-    if (!queued || writing) return;
-    const next = queued;
-    queued = undefined;
-    writing = saveDraft(state.chat?.id ?? null, next)
-      .catch(() => {
-        state.error = failed;
-        queued ??= next;
-      })
-      .finally(() => {
-        writing = undefined;
-        if (queued !== next) write();
-      });
-  }
+  const writer = draftWriter<Draft>(
+    (next) => saveDraft(state.chat?.id ?? null, next),
+    () => (state.error = failed),
+  );
 
   function setDraft(text: string, review = state.review) {
     state.text = text;
     state.review = Boolean(text && review);
     const selection = state.editing?.selection ?? state.selection;
-    queued = {
+    writer.queue({
       text,
       review: state.review,
       selection:
         text && state.limits
           ? limited + JSON.stringify({ selection, limits: state.limits })
           : selection,
-    };
-    write();
+    });
   }
 
   async function flush() {
-    write();
-    while (writing) await writing;
-    if (queued) throw failed;
+    if (!(await writer.flush())) throw failed;
   }
 
   return { state, setDraft, flush };

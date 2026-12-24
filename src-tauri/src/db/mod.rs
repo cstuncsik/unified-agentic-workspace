@@ -21,6 +21,7 @@ const CHAT_MIGRATIONS: &[Migration] = &[
     (8, "checkouts", include_str!("chat/0008_checkouts.sql")),
     (9, "github", include_str!("chat/0009_github.sql")),
     (10, "coding", include_str!("chat/0010_coding.sql")),
+    (11, "artifacts", include_str!("chat/0011_artifacts.sql")),
 ];
 
 pub fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
@@ -204,6 +205,15 @@ mod tests {
 
     #[test]
     fn populated_v06_preserves_grants_forks_limits_and_does_not_repeat_actions() {
+        upgrade_active_profile(7);
+    }
+
+    #[test]
+    fn populated_v07_keeps_worktrees_pull_requests_policy_and_history_without_artifacts() {
+        upgrade_active_profile(10);
+    }
+
+    fn upgrade_active_profile(schema: usize) {
         use crate::engine::{Engine, Profile};
         use serde_json::{json, to_value};
         let dir = tempdir().unwrap();
@@ -211,7 +221,7 @@ mod tests {
         std::fs::create_dir_all(profile.database().parent().unwrap()).unwrap();
         let mut db = Connection::open(profile.database()).unwrap();
         db.pragma_update(None, "foreign_keys", true).unwrap();
-        migrate(&mut db, &CHAT_MIGRATIONS[..7]).unwrap();
+        migrate(&mut db, &CHAT_MIGRATIONS[..schema]).unwrap();
         let limits = json!({"seconds":90,"requests":7,"concurrency":2,"depth":2,"children":4,"spendUsd":0.5});
         let draft = format!(
             "limits-v1:{}",
@@ -231,13 +241,23 @@ mod tests {
         let tx = db.transaction().unwrap();
         tx.execute_batch(r#"
             INSERT INTO accounts VALUES ('a','openAi','Studio','http://localhost:8080',7,NULL,'["first"]','[]');
-            INSERT INTO projects VALUES('p','Work','',0,1);
+            INSERT INTO projects(id,name,instructions) VALUES('p','Work','');
             INSERT INTO conversations(id,head,updated_at,project_id) VALUES('main','live','now','p');
             INSERT INTO conversations(id,parent_id,updated_at,relation,fork_point,project_id) VALUES('fork','main','now','fork','prior/assistant','p');
             INSERT INTO integrations VALUES('server','Tool','mcp',2,'{}',NULL,NULL);
             INSERT INTO permissions VALUES('server','p','run','fingerprint','ask',NULL);
             UPDATE local_profile SET policy=5,selected_chat='fork';
         "#).unwrap();
+        if schema == 10 {
+            tx.execute_batch(r#"
+                INSERT INTO repositories VALUES('repo','/fixture','repo-id');
+                INSERT INTO checkouts VALUES('wt','repo','/fixture','/fixture/.git','wt-id','demo','managed',0);
+                UPDATE conversations SET checkout_id='wt' WHERE id='main';
+                UPDATE projects SET coding='inspect' WHERE id='p';
+                INSERT INTO github_pulls VALUES('github.com','owner/project',7,NULL);
+                INSERT INTO github_links VALUES('main','github.com','owner/project',7);
+            "#).unwrap();
+        }
         tx.execute("INSERT INTO runs(id,conversation_id,destination,context,status,checkpoint,usage,created_at,budget,root_run)
             VALUES('live','main',?1,'[]','streaming','partial',?2,'now',?3,'live')",
             rusqlite::params![destination.to_string(),r#"{"estimated":false,"inputEstimated":false,"outputEstimated":false}"#,budget.to_string()]).unwrap();
@@ -284,13 +304,29 @@ mod tests {
             assert_eq!(
                 db.query_row("SELECT count(*) FROM checkouts", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
+                i64::from(schema == 10)
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM artifacts", [], |r| r.get::<_, i64>(0))
+                    .unwrap(),
                 0
             );
+            if schema == 10 {
+                assert!(db
+                    .query_row(
+                        "SELECT c.checkout_id='wt' AND p.coding='inspect' AND g.number=7
+                    FROM conversations c JOIN projects p ON c.project_id=p.id
+                    JOIN github_links g ON g.chat=c.id WHERE c.id='main'",
+                        [],
+                        |r| r.get::<_, bool>(0)
+                    )
+                    .unwrap());
+            }
             assert_eq!(
                 db.query_row("SELECT policy FROM local_profile", [], |r| r
                     .get::<_, i64>(0))
                     .unwrap(),
-                5
+                5 + i64::from(schema == 10)
             );
         }
     }

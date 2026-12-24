@@ -11,10 +11,13 @@ import {
   RotateCcw,
   GitFork,
   CornerLeftUp,
+  Shapes,
+  SquareArrowOutUpRight,
 } from "@lucide/vue";
 import MemoryDialog from "./MemoryDialog.vue";
 import { useLibraryStore } from "../stores/library";
 import { useChatStore } from "../stores/chat";
+import { useArtifactsStore } from "../stores/artifacts";
 import { providerLabel } from "../stores/providers";
 import type { Turn } from "../types/chat";
 import { renderMarkdown } from "../utils/markdown";
@@ -25,6 +28,7 @@ import RunBudget from "./tools/RunBudget.vue";
 const props = defineProps<{ turn: Turn }>();
 const emit = defineEmits<{ open: [id: string, runId?: string] }>();
 const chat = useChatStore();
+const artifacts = useArtifactsStore();
 const library = useLibraryStore();
 const remembering = ref(false);
 const savedMemory = ref<string>();
@@ -37,6 +41,8 @@ const memoryEnabled = computed(
 const files = computed(() =>
   props.turn.sources.filter((source) => source.kind === "file" || source.kind === "passage"),
 );
+const attached = computed(() => props.turn.sources.find((source) => source.kind === "artifact"));
+const links = computed(() => artifacts.links.get(props.turn.runId));
 const text = computed(() => props.turn.text);
 const html = computed(() => renderMarkdown(text.value, true));
 const index = computed(() => props.turn.variants.indexOf(props.turn.runId));
@@ -83,6 +89,15 @@ async function copyCode(event: MouseEvent) {
   <article :data-status="status" :data-run="turn.runId" tabindex="-1">
     <section aria-label="You" class="user">
       <div class="prompt">{{ turn.prompt }}</div>
+      <button
+        v-if="attached?.artifactId && attached.sourceId"
+        class="re-button document"
+        data-variant="ghost"
+        data-testid="attached-artifact"
+        @click="artifacts.select(attached.artifactId, attached.sourceId)"
+      >
+        <Shapes :size="15" /><span>{{ attached.label }}</span>
+      </button>
       <div
         v-if="files.length"
         data-testid="turn-sources"
@@ -160,6 +175,19 @@ async function copyCode(event: MouseEvent) {
       />
       <!-- All model markup, including highlighted code, goes through renderMarkdown. -->
       <div v-if="turn.text" class="reply" v-html="html" @click="copyCode"></div>
+      <button
+        v-for="link in links"
+        :key="link.revisionId"
+        class="re-button document"
+        data-variant="secondary"
+        data-testid="artifact-link"
+        @click="artifacts.select(link.id, link.revisionId)"
+      >
+        <Shapes :size="17" />
+        <span>{{ link.title }}</span>
+        <b>v{{ link.number }}</b>
+        <SquareArrowOutUpRight :size="14" />
+      </button>
       <p v-if="active" class="stream" role="status">
         <span aria-hidden="true"></span
         >{{
@@ -229,6 +257,16 @@ async function copyCode(event: MouseEvent) {
             <Check v-if="copied === 'reply'" :size="15" /><Copy v-else :size="15" />
           </button>
           <button
+            v-if="turn.text && status === 'completed'"
+            class="re-button icon"
+            data-variant="ghost"
+            aria-label="Create artifact from response"
+            title="Create artifact from response"
+            @click="artifacts.start(turn)"
+          >
+            <Shapes :size="15" />
+          </button>
+          <button
             v-if="!turn.inherited"
             class="re-button icon"
             data-variant="ghost"
@@ -270,7 +308,7 @@ async function copyCode(event: MouseEvent) {
             <CornerLeftUp :size="15" />
           </button>
         </div>
-        <small v-if="turn.replyExcluded">Excluded from context</small>
+        <small v-if="turn.replyExcluded || links?.length">Excluded from context</small>
         <ChatUsage v-if="!turn.inherited" :usage="turn.usage" />
       </footer>
       <MemoryDialog
@@ -378,6 +416,33 @@ footer {
 }
 .actions {
   margin-top: 2px;
+  flex-wrap: wrap;
+}
+.document {
+  margin-top: 7px;
+  gap: 7px;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--accent);
+}
+.document span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.document b {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--re-color-text-muted);
+}
+.assistant .document {
+  display: flex;
+  margin-top: 12px;
+  padding-inline: 12px;
+  background: var(--re-color-bg-subtle);
+}
+.assistant .document:hover {
+  background: var(--active);
 }
 .actions button {
   width: 30px;

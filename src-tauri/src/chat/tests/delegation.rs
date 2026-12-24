@@ -140,6 +140,77 @@ async fn child_receives_only_reviewed_context_and_cross_account_return_can_be_wi
 }
 
 #[tokio::test]
+async fn artifact_context_requires_explicit_child_selection_and_cannot_edit_the_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    let chat = e
+        .load_chat(&e.create_chat(None, false, false).unwrap())
+        .unwrap();
+    let doc = artifact_context::document(&e, &chat, "Restricted source");
+    let mut req = options(&a, Some(&chat));
+    req.artifact = Some(artifact_context::selection(&doc));
+    let mut selected = task("Read", &[]);
+    selected["context"] = json!([0]);
+    let script = Script {
+        first: vec![task("Independent", &[]), selected],
+        ..Default::default()
+    };
+    let result = execute(&e, &script, req, async {
+        for _ in 0..2 {
+            let p = pending(&e).await;
+            let message = p["arguments"]["message"].as_str().unwrap();
+            if message.starts_with("Read") {
+                assert!(message.ends_with("Restricted source"));
+            } else {
+                assert_eq!(message, "Independent");
+            }
+            e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
+        }
+    })
+    .await;
+    let mut children = 0;
+    for child in e
+        .list_chats()
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.parent_id.is_some())
+    {
+        children += 1;
+        assert!(e.list_documents(&child.id).unwrap().is_empty());
+        let saved = e.load_chat(&child.id).unwrap();
+        let turn = &saved.turns[0];
+        if turn.prompt.starts_with("Read") {
+            let sources = to_value(&turn.sources).unwrap();
+            assert_eq!(sources[0]["kind"], "delegatedArtifact");
+            assert_eq!(sources[0]["sourceId"], doc["selected"]);
+            assert!(turn.prompt.ends_with("Restricted source"));
+            assert!(e
+                .inspect_chat(&input(&a, Some(&saved), "Next"))
+                .unwrap()
+                .history
+                .is_empty());
+        } else {
+            assert_eq!(turn.prompt, "Independent");
+            assert!(turn.sources.is_empty());
+        }
+    }
+    assert_eq!(children, 2);
+    let parent = to_value(
+        e.load_document(&chat.id, doc["id"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(parent["revisions"].as_array().unwrap().len(), 3);
+    assert_eq!(parent["revisions"][2]["runId"], result.turns[0].run_id);
+    let next = e
+        .inspect_chat(&input(&a, Some(&result), "Continue"))
+        .unwrap();
+    assert_eq!(next.history.len(), 1);
+    assert_eq!(next.history[0].message.content, "Parent question");
+}
+
+#[tokio::test]
 async fn unknown_destinations_and_extra_capabilities_cannot_be_approved() {
     let dir = tempfile::tempdir().unwrap();
     let e = launch(&dir);

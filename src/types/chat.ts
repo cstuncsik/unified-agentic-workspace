@@ -1,5 +1,6 @@
 import type { Action, Activity, Budget, RunOptions, ToolReview } from "./tools";
 import type { Provider } from "../stores/providers";
+import type { ArtifactRef } from "./artifact";
 
 export interface Usage {
   input: number | null;
@@ -11,7 +12,7 @@ export interface Usage {
   priceDate: string | null;
 }
 
-interface Destination {
+export interface Destination {
   accountId: string;
   accountName: string;
   revision: number;
@@ -27,7 +28,13 @@ export interface Turn extends Destination {
   budget?: Budget | null;
   calls?: Action[];
   activity?: Activity | null;
-  sources: { label: string; kind: string; version: number }[];
+  sources: {
+    label: string;
+    kind: string;
+    version: number;
+    artifactId?: string;
+    sourceId?: string;
+  }[];
   inherited: boolean;
   promptOnly: boolean;
   promptExcluded: boolean;
@@ -83,6 +90,7 @@ export type ChatChange =
   | { kind: "delete" };
 
 export interface Send {
+  artifact?: ArtifactRef;
   tools?: RunOptions;
   preserveDraft?: boolean;
   fresh?: boolean;
@@ -103,7 +111,7 @@ export interface ContextPart {
   role: "user" | "assistant" | "system";
   content: string;
   version: number;
-  kind: "history" | "instructions" | "memory" | "file" | "passage" | "tool";
+  kind: "history" | "instructions" | "memory" | "file" | "passage" | "tool" | "artifact";
   label: string;
   bytes: number;
   image: string | null;

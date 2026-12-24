@@ -1,7 +1,7 @@
 use super::{sql, Catalog, Share, STALE};
 use crate::chat::{
-    receive, store, Chat, Destination, Engine, Progress, Request, Transport, Update, Usage,
-    DATABASE,
+    context::Attachment, receive, store, Chat, Destination, Engine, Progress, Request, Transport,
+    Update, Usage, DATABASE,
 };
 use crate::{
     accounts::{self, Account},
@@ -20,6 +20,7 @@ pub(crate) struct Execution<'a, T> {
     pub account: Account,
     pub destination: Destination,
     pub messages: Vec<Message>,
+    pub artifact: Option<Attachment>,
     pub catalog: Option<Catalog>,
     pub share: Option<Share>,
     pub cancel: watch::Receiver<bool>,
@@ -56,6 +57,10 @@ impl Output {
 
 impl<T: Transport> Execution<'_, T> {
     pub(super) fn check(&self) -> Result<(), String> {
+        self.check_request(false)
+    }
+
+    fn check_request(&self, first: bool) -> Result<(), String> {
         if *self.cancel.borrow() || self.share.as_ref().is_some_and(|s| !s.live()) {
             return Err("Stopped.".into());
         }
@@ -67,6 +72,14 @@ impl<T: Transport> Execution<'_, T> {
         if !self.destination.matches(&account) || !account.models.contains(&self.destination.model)
         {
             return Err(STALE.into());
+        }
+        if first {
+            // The selected version may have changed during an update
+            // callback, credential lookup or wait for execution capacity.
+            // After dispatch the run stays pinned to its approved input.
+            if let Some(attachment) = &self.artifact {
+                attachment.recheck(&db, &self.chat)?;
+            }
         }
         Ok(())
     }
@@ -153,7 +166,7 @@ impl<T: Transport> Execution<'_, T> {
                 share.reserve(self.engine, &self.account, &self.destination.model)?;
                 self.activity("running")?;
             }
-            self.check()?;
+            self.check_request(rounds.is_empty())?;
             let request = Request {
                 account: &self.account,
                 key: key.as_deref(),

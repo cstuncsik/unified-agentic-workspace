@@ -9,6 +9,7 @@ import {
   MessageCircleDashed,
 } from "@lucide/vue";
 import { useChatStore } from "./stores/chat";
+import { useArtifactsStore } from "./stores/artifacts";
 import { useLibraryStore } from "./stores/library";
 import ProjectDialog from "./components/ProjectDialog.vue";
 import { storeToRefs } from "pinia";
@@ -24,9 +25,11 @@ import { useConfirm } from "./composables/useConfirm";
 import { hint, shortcutFor } from "./shortcuts";
 
 const ChatTranscript = defineAsyncComponent(() => import("./components/ChatTranscript.vue"));
+const ArtifactsView = defineAsyncComponent(() => import("./components/ArtifactsView.vue"));
 import { useCheckouts } from "./stores/checkouts";
 const checkouts = useCheckouts();
 const chat = useChatStore();
+const artifacts = useArtifactsStore();
 watch(
   [() => chat.current?.id, () => chat.summary?.checkoutId],
   ([id, checkout]) => checkouts.select(checkout && id ? id : null),
@@ -50,9 +53,24 @@ const fitsBothPanes = computed(() => screenWidth.value >= 1060);
 const sidebarOpen = ref(!compact.value);
 const sidebarWidth = ref(268);
 const detailsWidth = ref(332);
+const artifactWidth = ref(490);
+const panelOpen = computed(() => detailsOpen.value || !!artifacts.page);
 const sidebarDrawer = computed(() => compact.value && sidebarOpen.value);
 const detailsDrawer = computed(
-  () => detailsOpen.value && (sidebarOpen.value ? !fitsBothPanes.value : compact.value),
+  () => panelOpen.value && (sidebarOpen.value ? !fitsBothPanes.value : compact.value),
+);
+const artifactMax = computed(() =>
+  detailsDrawer.value
+    ? screenWidth.value
+    : Math.max(340, screenWidth.value - (sidebarOpen.value ? sidebarWidth.value : 0) - 360),
+);
+watch(
+  () => artifacts.page,
+  (page) => {
+    if (!page) return;
+    if (sidebarDrawer.value) sidebarOpen.value = false;
+    detailsOpen.value = false;
+  },
 );
 const composer = ref<InstanceType<typeof ChatComposer>>();
 const details = ref<InstanceType<typeof ChatDetails>>();
@@ -86,7 +104,10 @@ watch(compact, (small) => {
 });
 
 async function toggleSidebar() {
-  if (!fitsBothPanes.value) detailsOpen.value = false;
+  if (!fitsBothPanes.value) {
+    detailsOpen.value = false;
+    artifacts.close();
+  }
   sidebarOpen.value = !sidebarOpen.value;
   await nextTick();
   if (sidebarOpen.value) sidebar.value?.querySelector("button")?.focus();
@@ -96,6 +117,7 @@ async function toggleSidebar() {
 async function openGit() {
   if (!chat.current && !(await chat.create(null, false, true))) return;
   if (sidebarDrawer.value) sidebarOpen.value = false;
+  artifacts.close();
   detailsOpen.value = true;
   await nextTick();
   details.value?.git();
@@ -103,10 +125,23 @@ async function openGit() {
 
 async function toggleDetails() {
   if (sidebarDrawer.value) sidebarOpen.value = false;
+  artifacts.close();
   detailsOpen.value = !detailsOpen.value;
   await nextTick();
   if (detailsOpen.value) details.value?.focus();
   else detailsButton.value?.focus();
+}
+
+function closePanel() {
+  if (artifacts.page) {
+    artifacts.close();
+    void nextTick(() => composer.value?.focus());
+  } else if (detailsOpen.value) void toggleDetails();
+}
+
+function revise() {
+  if (detailsDrawer.value) artifacts.close();
+  void nextTick(() => composer.value?.focus());
 }
 
 function openSettings(providers = false, tools = false) {
@@ -117,7 +152,7 @@ function openSettings(providers = false, tools = false) {
 
 async function afterNavigation(runId?: string) {
   if (sidebarDrawer.value) sidebarOpen.value = false;
-  if (detailsDrawer.value) detailsOpen.value = false;
+  if (detailsDrawer.value) closePanel();
   await nextTick();
   if (runId) match.value = runId;
   else composer.value?.focus();
@@ -146,7 +181,7 @@ async function temporary() {
 }
 
 async function search() {
-  if (detailsDrawer.value) detailsOpen.value = false;
+  if (detailsDrawer.value) closePanel();
   if (!sidebarOpen.value) await toggleSidebar();
   history.value?.focusSearch();
 }
@@ -170,7 +205,7 @@ function handleKey(event: KeyboardEvent) {
   )
     return;
   if (event.key === "Escape") {
-    if (detailsOpen.value) void toggleDetails();
+    if (panelOpen.value) closePanel();
     else if (sidebarDrawer.value) void toggleSidebar();
     else if (chat.editing && !chat.busy) chat.cancelEdit();
     return;
@@ -307,29 +342,45 @@ onUnmounted(() => {
       v-if="sidebarDrawer || detailsDrawer"
       class="backdrop"
       aria-hidden="true"
-      @click="sidebarDrawer ? toggleSidebar() : toggleDetails()"
+      @click="sidebarDrawer ? toggleSidebar() : closePanel()"
     />
     <aside
-      v-if="detailsOpen"
-      aria-label="Chat details"
+      v-if="panelOpen"
+      :aria-label="artifacts.page ? 'Artifact panel' : 'Chat details'"
       class="context"
       :class="{ drawer: detailsDrawer }"
-      :style="{ width: detailsWidth + 'px' }"
+      :style="{
+        width: (artifacts.page ? Math.min(artifactWidth, artifactMax) : detailsWidth) + 'px',
+      }"
     >
-      <PaneDivider
-        v-if="!detailsDrawer"
-        v-model="detailsWidth"
-        side="right"
-        :min="240"
-        :max="400"
-        label="Chat details width"
-      />
-      <ChatDetails
-        ref="details"
-        :draft="draft"
-        :usage="chat.current?.usage"
-        @close="toggleDetails"
-      />
+      <template v-if="artifacts.page">
+        <PaneDivider
+          v-if="!detailsDrawer"
+          :model-value="Math.min(artifactWidth, artifactMax)"
+          side="right"
+          :min="340"
+          :max="artifactMax"
+          label="Artifact panel width"
+          @update:model-value="artifactWidth = $event"
+        />
+        <ArtifactsView @close="closePanel" @open="navigate" @revise="revise" />
+      </template>
+      <template v-else>
+        <PaneDivider
+          v-if="!detailsDrawer"
+          v-model="detailsWidth"
+          side="right"
+          :min="240"
+          :max="400"
+          label="Chat details width"
+        />
+        <ChatDetails
+          ref="details"
+          :draft="draft"
+          :usage="chat.current?.usage"
+          @close="toggleDetails"
+        />
+      </template>
     </aside>
     <ProjectDialog
       v-if="library.projectSheet !== undefined"
@@ -385,6 +436,13 @@ aside {
   inset: 0;
   background: #08091455;
   z-index: 2;
+}
+/* WebKitGTK can paint overlay scrollbars through the drawer and review
+   dialog. Leave the transcript in place while its controls are inert. */
+main[inert] :deep(:is(pre, [aria-label="Conversation"])),
+.shell:has(> dialog[open]) main :deep(:is(pre, [aria-label="Conversation"])),
+.shell:has(> dialog[open]) .context :deep(textarea) {
+  overflow: hidden;
 }
 main {
   flex: 1;

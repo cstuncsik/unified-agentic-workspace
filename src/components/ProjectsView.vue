@@ -2,14 +2,12 @@
 import { ref } from "vue";
 import { useWorkspacesStore } from "../stores/workspaces";
 import { useProjectsStore } from "../stores/projects";
-import { useArtifactsStore } from "../stores/artifacts";
 import { PROJECT_MODES, type Project, type ProjectMode } from "../types/project";
 import { useToast } from "../composables/useToast";
 import { useConfirm } from "../composables/useConfirm";
 
 const workspaces = useWorkspacesStore();
 const projects = useProjectsStore();
-const artifacts = useArtifactsStore();
 const toast = useToast();
 const { confirm } = useConfirm();
 
@@ -84,7 +82,6 @@ async function removeProject(id: string, name: string) {
   if (!confirmed) return;
   try {
     await projects.remove(id);
-    artifacts.detachProject(id);
     if (editingId.value === id) cancelRename();
     toast.success("Project deleted");
   } catch (e) {

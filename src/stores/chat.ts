@@ -4,6 +4,7 @@ import * as api from "../api/chat";
 import { createChat, moveChat } from "../api/library";
 import { useLibraryStore } from "./library";
 import type { ChatChange, RecentChat, Review, Send, Turn, Update } from "../types/chat";
+import type { ArtifactRef } from "../types/artifact";
 import type { Integration, Limits, RunOptions } from "../types/tools";
 import { chatPath } from "../utils/chatPath";
 import { chatSession, type ChatSession } from "./chatSession";
@@ -105,6 +106,14 @@ export const useChatStore = defineStore("chat", () => {
   });
   const reviewDraft = computed(() => state.value.review && !editing.value);
   const pending = shallowRef<{ input: Send; review: Review; retry: boolean } | null>(null);
+  // A one-shot attachment belongs to this composer, never to a retry, edit,
+  // new chat, restored draft or follow-up. A cancelled review keeps it visible.
+  const artifact = shallowRef<(ArtifactRef & { title: string; number: number }) | null>(null);
+  watch(
+    () => current.value?.id,
+    () => (artifact.value = null),
+    { flush: "sync" },
+  );
   const error = computed({
     get: () => state.value.error,
     set: (text) => (state.value.error = text),
@@ -470,6 +479,7 @@ export const useChatStore = defineStore("chat", () => {
       if (!retry) {
         if (source.state.editing) cancelEdit();
         else {
+          artifact.value = null;
           source.state.text = "";
           source.state.review = false;
         }
@@ -506,6 +516,7 @@ export const useChatStore = defineStore("chat", () => {
   function request(retry?: Turn): Send | undefined {
     if (!selected.value || toolWarning.value) return;
     const { account, model } = selected.value;
+    const attachment = !retry && !editing.value && artifact.value;
     return {
       chatId: current.value?.id ?? null,
       head: last.value?.runId ?? null,
@@ -515,6 +526,9 @@ export const useChatStore = defineStore("chat", () => {
       revision: account.revision,
       model,
       reasoning: reasoning.value,
+      ...(attachment && {
+        artifact: { artifactId: attachment.artifactId, revisionId: attachment.revisionId },
+      }),
       ...(toolChoice.value && { tools: toolChoice.value.options }),
       reviewDraft: !retry && reviewDraft.value,
     };
@@ -547,6 +561,7 @@ export const useChatStore = defineStore("chat", () => {
         replace: null,
         reviewDraft: false,
       };
+      delete clean.artifact;
       if (input.tools) {
         clean.tools = limitsOnly(input.tools.limits);
         const check = await api.prepareChat(clean);
@@ -582,6 +597,7 @@ export const useChatStore = defineStore("chat", () => {
     reviewDraft,
     editing,
     pending,
+    artifact,
     error,
     recoveryError,
     reconnect,

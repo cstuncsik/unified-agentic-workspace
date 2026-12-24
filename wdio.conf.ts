@@ -79,6 +79,7 @@ export const config: WebdriverIO.Config = {
       UAW_KEYSTORE_DIR: path.join(base, "keystore"),
     };
 
+    if (specs.some((file) => file.endsWith("artifacts.e2e.ts"))) env.UAW_E2E_EXPORT = "1";
     if (specs.some((file) => file.endsWith("github.e2e.ts"))) env.UAW_TEST_GITHUB_PORT = "18793";
     if (specs.some((file) => file.endsWith("coding.e2e.ts"))) {
       fs.mkdirSync(path.join(base, "v1"), { recursive: true });

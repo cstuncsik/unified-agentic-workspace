@@ -321,9 +321,9 @@ fn pin(root: &Path, dirs: &[&str]) -> Result<Parent, String> {
     Ok(pinned)
 }
 
-fn contents(file: &mut File) -> Result<Content, String> {
+fn contents(file: &mut File, limit: usize) -> Result<Content, String> {
     let meta = file.metadata().map_err(|_| PATH)?;
-    if !meta.is_file() || meta.len() > MAX as u64 || !crate::checkouts::single_link(file) {
+    if !meta.is_file() || meta.len() > limit as u64 || !crate::checkouts::single_link(file) {
         return Err(PATH.into());
     }
     #[cfg(unix)]
@@ -334,10 +334,10 @@ fn contents(file: &mut File) -> Result<Content, String> {
     #[cfg(windows)]
     let executable = false;
     let mut text = String::new();
-    file.take(MAX as u64 + 1)
+    file.take(limit as u64 + 1)
         .read_to_string(&mut text)
         .map_err(|_| PATH)?;
-    if text.contains('\0') || text.len() > MAX {
+    if text.contains('\0') || text.len() > limit {
         return Err(PATH.into());
     }
     Ok(Content {
@@ -351,7 +351,7 @@ pub(super) fn read(c: &Checkout, path: &str) -> Result<Option<Content>, String> 
     let (name, dirs) = parts.split_last().ok_or(PATH)?;
     let parent = pin(root, dirs)?;
     match parent.open(name, false) {
-        Ok(mut f) => contents(&mut f).map(Some),
+        Ok(mut f) => contents(&mut f, MAX).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(PATH.into()),
     }
@@ -408,10 +408,72 @@ pub(super) fn apply(
     let root = Path::new(&c.path);
     let parts = components(&change.path)?;
     let (name, dirs) = parts.split_last().ok_or(PATH)?;
+    publish(root, dirs, name, change, MAX, authorize)
+}
+
+/// The path comes exclusively from the native save picker. Do not give the
+/// renderer a general file-writing command. Existing, non-executable UTF-8
+/// files require consent while the original is pinned. No external opener.
+pub(crate) fn export_text(
+    path: &Path,
+    text: &str,
+    limit: usize,
+    confirm: impl Fn() -> bool,
+) -> Result<bool, String> {
+    let root = path.parent().ok_or(PATH)?;
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or(PATH)?;
+    components(name)?;
+    let parent = pin(root, &[])?;
+    let before = match parent.open(name, false) {
+        Ok(mut original) => Some(contents(&mut original, limit)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => return Err(PATH.into()),
+    };
+    if before.as_ref().is_some_and(|c| c.mode != "100644") {
+        return Err(PATH.into());
+    }
+    let change = Change {
+        path: name.into(),
+        before,
+        after: Content {
+            text: text.into(),
+            mode: "100644".into(),
+        },
+    };
+    let mut decision = change.before.is_none().then_some(true);
+    let result = publish(root, &[], name, &change, limit, || {
+        if !parent.matches(&pin(root, &[])?) {
+            return Err(CHANGED.into());
+        }
+        if *decision.get_or_insert_with(&confirm) {
+            Ok(())
+        } else {
+            Err(CHANGED.into())
+        }
+    });
+    if decision == Some(false) {
+        return Ok(false);
+    }
+    result?;
+    let mut saved = parent.open(name, false).map_err(|_| CHANGED)?;
+    if !parent.matches(&pin(root, &[])?) || contents(&mut saved, limit)? != change.after {
+        return Err(CHANGED.into());
+    }
+    Ok(true)
+}
+
+fn publish(
+    root: &Path,
+    dirs: &[&str],
+    name: &str,
+    change: &Change,
+    limit: usize,
+    mut authorize: impl FnMut() -> Result<(), String>,
+) -> Result<(), String> {
     let parent = pin(root, dirs)?;
     let existing = if let Some(expected) = &change.before {
         let mut file = parent.open(name, true).map_err(|_| CHANGED)?;
-        if contents(&mut file)? != *expected {
+        if contents(&mut file, limit)? != *expected {
             return Err(CHANGED.into());
         }
         Some(file)
@@ -440,12 +502,12 @@ pub(super) fn apply(
         return Err(CHANGED.into());
     }
     let mut tmp = parent.open(&stage.name, false).map_err(|_| CHANGED)?;
-    if !same(&tmp, &file) || contents(&mut tmp)? != change.after {
+    if !same(&tmp, &file) || contents(&mut tmp, limit)? != change.after {
         return Err(CHANGED.into());
     }
     if let (Some(original), Some(expected)) = (&existing, &change.before) {
         let mut live = parent.open(name, true).map_err(|_| CHANGED)?;
-        if !same(original, &live) || contents(&mut live)? != *expected {
+        if !same(original, &live) || contents(&mut live, limit)? != *expected {
             return Err(CHANGED.into());
         }
         #[cfg(unix)]
@@ -497,6 +559,52 @@ mod tests {
             kind: "primary".into(),
         };
         (temp, c)
+    }
+
+    #[test]
+    fn artifact_export_checks_exact_bytes_and_overwrites_only_after_confirmation() {
+        let (_dir, c) = fixture();
+        let path = Path::new(&c.path).join("dashboard.jsx");
+        let body = "港\r\n".repeat(8192);
+        let max = body.len();
+        assert!(export_text(&path, &body, max, || panic!()).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), body.as_bytes());
+        assert!(!export_text(&path, "denied", max, || false).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), body.as_bytes());
+        let confirmations = Cell::new(0);
+        assert!(export_text(&path, "approved", max, || {
+            confirmations.set(confirmations.get() + 1);
+            true
+        })
+        .unwrap());
+        assert_eq!(confirmations.get(), 1);
+        assert_eq!(fs::read(&path).unwrap(), b"approved");
+        assert!(export_text(&path, "replaced", max, || {
+            fs::write(&path, "external").unwrap();
+            true
+        })
+        .is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"external");
+        assert_eq!(fs::read_dir(c.path).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn refuses_linked_or_oversized_export_destinations() {
+        let (_dir, c) = fixture();
+        let root = Path::new(&c.path);
+        let path = root.join("report.md");
+        fs::write(&path, "original").unwrap();
+        assert!(export_text(&path, "new", 5, || panic!()).is_err());
+        let link = root.join("linked.md");
+        fs::hard_link(&path, &link).unwrap();
+        assert!(export_text(&link, "new", 1024, || panic!()).is_err());
+        #[cfg(unix)]
+        {
+            let alias = root.join("symlink.md");
+            std::os::unix::fs::symlink(&path, &alias).unwrap();
+            assert!(export_text(&alias, "new", 1024, || panic!()).is_err());
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"original");
     }
 
     #[test]

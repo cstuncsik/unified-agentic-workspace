@@ -76,7 +76,7 @@ async function change(action: ChatChange) {
   if (
     action.kind === "delete" &&
     !(await confirm(
-      "This permanently removes the chat, its messages, variants and draft. Child chats become separate chats. Copies in forks, including referenced attachments, and other drafts are kept.",
+      "This permanently removes the chat, its messages, variants, artifacts and drafts. Child chats become separate chats. Copies in forks include referenced attachments and artifact versions.",
       `Delete “${preview}”?`,
     ))
   )
@@ -104,7 +104,7 @@ async function change(action: ChatChange) {
         </label>
         <p>
           Only this chat moves. Future messages use the new project’s context. Earlier messages,
-          one-chat files and drafts stay with this chat.
+          one-chat files, artifacts and drafts stay with this chat.
         </p>
       </div>
       <div class="re-dialog__footer">

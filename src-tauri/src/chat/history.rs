@@ -1,5 +1,5 @@
 //! History mutations are local. They never acquire credentials or dispatch a run.
-use super::{files, store, Draft, Engine, Turn, Usage, DATABASE};
+use super::{artifacts, files, store, Draft, Engine, Turn, Usage, DATABASE};
 use crate::util::{new_id, now_rfc3339};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -201,6 +201,7 @@ impl Engine {
             }
             let prefix = &source.turns[..=end];
             snapshot(&tx, &child, prefix).map_err(|_| DATABASE)?;
+            artifacts::fork(&tx, id, &child, prefix).map_err(|_| DATABASE)?;
             let runs: Vec<_> = prefix.iter().map(|t| t.run_id.as_str()).collect();
             files::fork(&tx, id, &child, &runs).map_err(|_| DATABASE)?;
             tx.execute(

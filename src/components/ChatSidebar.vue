@@ -13,10 +13,12 @@ import {
   Search,
   Settings2,
   Star,
+  Shapes,
   X,
 } from "@lucide/vue";
 import { useLibraryStore } from "../stores/library";
 import { useChatStore } from "../stores/chat";
+import { useArtifactsStore } from "../stores/artifacts";
 import { useChatSearch } from "../composables/useChatSearch";
 import { hint } from "../shortcuts";
 import type { RecentChat, SearchHit } from "../types/chat";
@@ -34,6 +36,7 @@ const emit = defineEmits<{
   created: [];
 }>();
 const chat = useChatStore();
+const artifacts = useArtifactsStore();
 const library = useLibraryStore();
 const history = ref<HTMLElement>();
 const archiveOpen = ref(false);
@@ -186,7 +189,7 @@ function move(event: KeyboardEvent, row?: ChatRow) {
       <button
         class="re-button new"
         data-variant="ghost"
-        :aria-current="chat.current ? undefined : 'page'"
+        :aria-current="chat.current || artifacts.page ? undefined : 'page'"
         @click="
           clearSearch();
           emit('newChat');
@@ -234,6 +237,18 @@ function move(event: KeyboardEvent, row?: ChatRow) {
           <X :size="15" />
         </button>
       </div>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        aria-label="Artifacts"
+        :aria-pressed="!!artifacts.page"
+        @click="
+          clearSearch();
+          artifacts.browse();
+        "
+      >
+        <Shapes :size="18" /> Artifacts
+      </button>
     </nav>
     <section ref="history" aria-label="Chat history">
       <template v-if="term">
@@ -459,6 +474,7 @@ kbd {
   margin-bottom: 5px;
 }
 .new[aria-current="page"],
+nav [aria-pressed="true"],
 .active {
   color: var(--accent);
   background: var(--active);

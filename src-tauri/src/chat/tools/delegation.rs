@@ -4,7 +4,7 @@ use super::{actions::Proposal, native, sql, Call, Catalog, Execution, Tool, DENI
 use crate::{
     accounts::{self, Account},
     agents,
-    chat::{history, store, Destination, Transport, Usage},
+    chat::{context::Attachment, history, store, Destination, Transport, Usage},
     checkouts,
     providers::Message,
     util::{new_id, now_rfc3339},
@@ -85,6 +85,7 @@ struct Child {
     destination: Destination,
     title: String,
     prompt: String,
+    artifact: Option<Attachment>,
     catalog: Catalog,
     seconds: u32,
     requests: u32,
@@ -183,6 +184,10 @@ impl<T: Transport> Execution<'_, T> {
         }
         let title = history::title(&task.goal);
         let mut prompt = task.goal;
+        let artifact = self
+            .artifact
+            .as_ref()
+            .and_then(|a| a.delegate(&task.context));
         for index in task.context {
             let message = self
                 .messages
@@ -252,6 +257,7 @@ impl<T: Transport> Execution<'_, T> {
             destination,
             title,
             prompt,
+            artifact,
             catalog,
             seconds: task.seconds,
             requests: task.requests,
@@ -297,13 +303,15 @@ impl<T: Transport> Execution<'_, T> {
         tx.execute("INSERT INTO conversations(id,head,parent_id,relation,updated_at,title,project_id,temporary,checkout_id)
             SELECT ?1,?2,id,'child',?3,?4,project_id,temporary,?6 FROM conversations WHERE id=?5",
             params![chat,run,now,child.title,self.chat,checkout.map(|c|&c.id)]).map_err(sql)?;
-        tx.execute("INSERT INTO runs(id,conversation_id,parent_run_id,actor,destination,context,status,activity,usage,created_at,tools)
-            VALUES(?1,?2,?3,'model',?4,'[]','pending','waiting',?5,?6,?7)",
+        let sources: Vec<_> = child.artifact.iter().map(|a| &a.reference).collect();
+        tx.execute("INSERT INTO runs(id,conversation_id,parent_run_id,actor,destination,context,status,activity,usage,created_at,tools,sources)
+            VALUES(?1,?2,?3,'model',?4,'[]','pending','waiting',?5,?6,?7,?8)",
             params![
                 run, chat, self.run,
                 store::json(&child.destination).map_err(sql)?,
                 store::json(&Usage::default()).map_err(sql)?,
-                now, store::json(&child.catalog).map_err(sql)?
+                now, store::json(&child.catalog).map_err(sql)?,
+                store::json(&sources).map_err(sql)?
             ],
         ).map_err(sql)?;
         tx.execute(
@@ -439,6 +447,7 @@ impl<T: Transport> Execution<'_, T> {
                 content: child.prompt,
                 image: None,
             }],
+            artifact: child.artifact,
             catalog: Some(child.catalog),
             share: Some(share),
             cancel: owner.cancel.clone(),
