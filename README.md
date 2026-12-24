@@ -1,6 +1,6 @@
 # UAW · Unified Agentic Workspace
 
-**0.7 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_7.md)
+**0.8 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_8.md)
 
 UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, LM Studio and custom OpenAI-compatible servers. Open the app without a provider key, repository, Git, Node or agent CLI. Type a draft locally or resume a saved chat from Recents.
 
@@ -23,6 +23,14 @@ Expand a reply’s token count for the input, output and dated cost estimate. Ch
 - **Chat details → Memory** lets you enable personal and project memory separately. Write your own entry or review and edit a reply before saving it. Disable a scope to keep entries locally without using them, or delete individual entries. **Temporary chat** keeps local history and skips all memory reads and writes.
 
 Files are imported copies. Use **Replace** to update one. Replacement and removal retire the previous passages immediately, even if extraction fails. Earlier replies can still quote those passages. Sent chat attachments stay on disk while referenced by a message or fork. Deleting a source chat leaves its forks intact.
+
+## Create and revise artifacts
+
+Choose **Artifacts → New artifact** for a blank document or **Create artifact from response** under a completed reply. The panel lists this chat’s work. Return to **Source** to edit. UAW saves drafts separately, including when you close the panel or switch chats. **Save version** keeps a permanent snapshot. **Version history** opens saved copies for comparison, restore or export. Restore appends a version and keeps your draft.
+
+**Preview** supports Markdown, code, HTML, React, SVG and Mermaid. React components can import the bundled React and ReactDOM. Use a default export, or define `App`. The isolated runtime supports local click handlers, text, shapes and a subset of styles. It has no network, app bridge or real browser document. Stop or restart without changing the source. Inspect exported files before running them outside UAW, where these protections no longer apply.
+
+**Revise in chat** attaches the indicated saved version to one request. Select a model and review the exact destination and included source. Uncheck the artifact to send without it. Concurrent edits stay separate until you choose a version. A message link or fork always opens the version attached to that message. See [the walkthrough, screenshots and limits](docs/v1/VERIFICATION_0_8.md).
 
 ## Use tools and delegate research
 

@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted } from "vue";
-import { Brain, FileText, MessageCircle, NotebookTabs, Settings2, Wrench } from "@lucide/vue";
+import {
+  Brain,
+  FileText,
+  MessageCircle,
+  NotebookTabs,
+  Settings2,
+  Wrench,
+  Shapes,
+} from "@lucide/vue";
 import type { ContextPart, Review } from "../types/chat";
 import { toolJson } from "../utils/tools";
 import { budget, byteSize } from "../utils/context";
@@ -9,6 +17,7 @@ const props = defineProps<{ review: Review; editable?: boolean }>();
 const excluded = defineModel<string[]>("excluded", { default: () => [] });
 const size = computed(() => budget(props.review, excluded.value));
 const icons = {
+  artifact: Shapes,
   tool: Wrench,
   instructions: Settings2,
   history: MessageCircle,
@@ -70,6 +79,10 @@ function toggle(id: string) {
     </div>
     <div class="prompt-preview">
       <strong>{{ editable ? "New message" : "Draft" }}</strong>
+      <p v-if="review.delegatedPrompt">
+        This message may contain artifact source from a delegated task. Check the text before
+        sending, even in a new chat. Later requests exclude this message and its reply.
+      </p>
       <p v-if="review.prompt" v-scrollable class="content">{{ review.prompt }}</p>
       <p v-else>Write a message to find related passages.</p>
     </div>
@@ -106,11 +119,14 @@ function toggle(id: string) {
         <span>{{ review.history.length - excluded.length }} of {{ review.history.length }}</span>
       </h3>
       <p v-if="editable">
-        Unchecked items stay excluded in this chat. A new chat sends just your message.
+        Unchecked messages and files stay excluded in this chat. A new chat sends just your message.
       </p>
       <p v-else>
         Review files, instructions and memory before sending. Earlier replies may still quote
         removed files.
+      </p>
+      <p v-if="review.history.some((part) => part.kind === 'artifact')">
+        The selected artifact version is shared once. Excluding it skips the revision request.
       </p>
       <component
         :is="editable ? 'label' : 'div'"
@@ -132,7 +148,12 @@ function toggle(id: string) {
         <component v-else :is="icons[item.kind]" :size="15" />
         <div class="body">
           <strong
-            v-if="item.kind === 'history' || item.kind === 'instructions' || item.kind === 'tool'"
+            v-if="
+              item.kind === 'history' ||
+              item.kind === 'instructions' ||
+              item.kind === 'tool' ||
+              item.kind === 'artifact'
+            "
             >{{ item.label }}</strong
           >
           <small v-else>{{ metadata(item) }}</small>

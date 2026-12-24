@@ -1,26 +1,32 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Artifact } from "../types/artifact";
+import type { Artifact, ArtifactSummary, Format } from "../types/artifact";
 
-export function listArtifacts(workspaceId: string): Promise<Artifact[]> {
-  return invoke<Artifact[]>("list_artifacts", { workspaceId });
+interface Owner {
+  chatId: string;
+  id: string;
 }
 
-export function createArtifact(
-  workspaceId: string,
-  projectId: string | null,
-  title: string,
-): Promise<Artifact> {
-  return invoke<Artifact>("create_artifact", { workspaceId, projectId, title });
+interface Base extends Owner {
+  base: string;
+  draftVersion: number;
 }
 
-export function updateArtifact(
-  id: string,
-  title: string,
-  content: string,
-): Promise<Artifact | null> {
-  return invoke<Artifact | null>("update_artifact", { id, title, content });
-}
+export const list = (chatId: string) => invoke<ArtifactSummary[]>("list_documents", { chatId });
 
-export function deleteArtifact(id: string): Promise<boolean> {
-  return invoke<boolean>("delete_artifact", { id });
-}
+export const load = (chatId: string, id: string) =>
+  invoke<Artifact>("load_document", { chatId, id });
+
+export const create = (chatId: string, title: string, format: Format, runId?: string) =>
+  invoke<Artifact>("create_document", { chatId, title, format, runId });
+
+export const writeDraft = (target: Base, source: string | null) =>
+  invoke<number>("save_document_draft", { ...target, source });
+
+export const save = (target: Base, source: string) =>
+  invoke<Artifact>("save_document", { ...target, source });
+
+export const restore = ({ chatId, id, selected, draftVersion }: Artifact, revisionId: string) =>
+  invoke<Artifact>("restore_document", { chatId, id, selected, draftVersion, revisionId });
+
+export const exportVersion = ({ chatId, id }: Owner, revisionId: string) =>
+  invoke<boolean>("export_document", { chatId, id, revisionId });

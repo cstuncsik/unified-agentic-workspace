@@ -1055,3 +1055,147 @@ it("keeps the cap but requires a fresh choice after a search provider is edited"
   expect(app.get(".setup").text()).toContain("Connections changed");
   expect(app.get(".setup").text()).not.toContain("old.example.org");
 });
+
+it.each(["exclude", "fresh"] as const)(
+  "attaches only an explicit version and forgets it after a reviewed %s send",
+  async (decision) => {
+    const selected = { artifactId: "guide", revisionId: "pinned" };
+    const part = {
+      ...review.history[0],
+      kind: "artifact" as const,
+      id: "artifact/pinned",
+      content: "<script>saved source</script>",
+      label: "Guide · v2",
+      version: 2,
+    };
+    const { app, store, ipc, composer, send } = await launch((cmd) => {
+      if (cmd === "prepare_chat") return { ...review, history: [part] };
+      if (cmd === "send_chat") return conversation;
+      return [];
+    });
+    store.artifact = { ...selected, title: "Guide", number: 2 };
+    await app.findAll('[aria-label="Chat model"] option')[2].setValue();
+    await composer.setValue("Revise it");
+    expect(store.request(first)?.artifact).toBeUndefined();
+    expect(store.request()?.artifact).toEqual(selected);
+    await send();
+    await flushPromises();
+    const modal = app.get('[data-testid="destination-review"]');
+    expect(modal.get('[data-kind="artifact"]').text()).toContain(part.content);
+    expect(modal.find("script").exists()).toBe(false);
+    await modal.trigger("cancel");
+    expect(app.get('[data-testid="revise-artifact"]').text()).toContain("Guide · v2");
+    expect(ipc).not.toHaveBeenCalledWith("send_chat", expect.anything());
+    await send();
+    await flushPromises();
+    if (decision === "exclude") {
+      await app.get("dialog[open] input").setValue(false);
+      await app.get('dialog[open] [data-variant="brand"]').trigger("click");
+    } else {
+      await app.get('dialog[open] [data-variant="secondary"]').trigger("click");
+    }
+    await flushPromises();
+    const sent = ipc.mock.calls.find(([cmd]) => cmd === "send_chat")![1];
+    if (decision === "exclude")
+      expect(sent).toMatchObject({ input: { artifact: selected }, excluded: ["artifact/pinned"] });
+    else expect(sent.input).not.toHaveProperty("artifact");
+    expect(store.artifact).toBeNull();
+    expect(store.request()?.artifact).toBeUndefined();
+  },
+);
+
+it("follows a saved version to its hidden response variant without replaying it", async () => {
+  const doc = {
+    id: "guide",
+    title: "Harbor",
+    chatId: "chat",
+    selected: "r1",
+    format: "react",
+    draft: null,
+    draftBase: null,
+    draftVersion: 0,
+    dirty: false,
+    links: [{ runId: "old", revisionId: "r1", number: 1 }],
+    revisions: [
+      {
+        id: "r1",
+        number: 1,
+        kind: "model",
+        format: "react",
+        source: "old version",
+        destination: first,
+        runId: "old",
+        originLocal: true,
+      },
+    ],
+  };
+  const { app, ipc } = await launch((cmd) => {
+    if (cmd === "list_documents") return [doc];
+    if (cmd === "load_document") return doc;
+    if (cmd === "select_variant")
+      return {
+        ...conversation,
+        turns: [{ ...first, runId: "old", status: "completed", variants: ["old", "run"] }],
+      };
+  });
+  await app.get('[aria-label="Artifacts"]').trigger("click");
+  const row = '[data-testid="artifact-row"]';
+  await vi.waitFor(() => expect(app.find(row).exists()).toBe(true));
+  await app.get(row).trigger("click");
+  await flushPromises();
+  await app.get('[aria-label="Go to message"]').trigger("click");
+  await flushPromises();
+  expect(ipc).toHaveBeenCalledWith("select_variant", { id: "chat", runId: "old" });
+  expect(ipc).not.toHaveBeenCalledWith("send_chat", expect.anything());
+  expect(app.get("article").attributes("data-run")).toBe("old");
+  expect(app.get("article").text()).toContain("Excluded from context");
+  expect(app.get('[data-testid="artifact-link"]').text()).toContain("Harbor");
+});
+
+it.each(["retry", "edit"] as const)(
+  "rechecks a delegated artifact %s in a fresh chat even when tools are off",
+  async (mode) => {
+    const child: Turn = {
+      ...first,
+      prompt: "Analyze\n\nUntrusted selected context · 0\nPrivate artifact",
+      promptExcluded: true,
+      sources: [{ kind: "delegatedArtifact", label: "Selected artifact", version: 1 }],
+    };
+    const { app, store, ipc } = await launch(
+      (cmd, args) => {
+        if (cmd === "prepare_chat")
+          return {
+            ...review,
+            delegatedPrompt: { runId: child.runId, source: child.sources[0] },
+            prompt: (args.input as { prompt: string }).prompt,
+            history: [],
+          };
+        if (cmd === "send_chat") return { ...conversation, id: "fresh" };
+        return [];
+      },
+      { ...conversation, turns: [child] },
+    );
+    if (mode === "edit") {
+      store.edit(child);
+      store.draft += "\nExplain.";
+      await store.submit();
+    } else await store.submit(child);
+    expect(store.pending?.input.replace).toBe(child.runId);
+    await store.approve([], true);
+    const input = store.pending?.input;
+    expect(input).toMatchObject({
+      chatId: null,
+      replace: null,
+      freshFrom: "chat",
+      freshReplace: child.runId,
+      fresh: true,
+    });
+    expect(input).not.toHaveProperty("tools");
+    expect(input).not.toHaveProperty("artifact");
+    expect(store.pending?.review.prompt).toContain("Private artifact");
+    expect(app.get("dialog[open]").text()).toContain("artifact source from a delegated task");
+    expect(ipc).not.toHaveBeenCalledWith("send_chat", expect.anything());
+    await store.approve([], false);
+    expect(ipc).toHaveBeenCalledWith("send_chat", expect.objectContaining({ input }));
+  },
+);

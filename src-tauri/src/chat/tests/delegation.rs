@@ -140,6 +140,218 @@ async fn child_receives_only_reviewed_context_and_cross_account_return_can_be_wi
 }
 
 #[tokio::test]
+async fn artifact_context_requires_explicit_child_selection_and_cannot_edit_the_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    let chat = e
+        .load_chat(&e.create_chat(None, false, false).unwrap())
+        .unwrap();
+    let doc = artifact_context::document(&e, &chat, "Restricted source");
+    let mut req = options(&a, Some(&chat));
+    req.artifact = Some(artifact_context::selection(&doc));
+    let mut selected = task("Read", &[]);
+    selected["context"] = json!([0]);
+    let script = Script {
+        first: vec![task("Independent", &[]), selected],
+        ..Default::default()
+    };
+    let result = execute(&e, &script, req, async {
+        for _ in 0..2 {
+            let p = pending(&e).await;
+            let message = p["arguments"]["message"].as_str().unwrap();
+            if message.starts_with("Read") {
+                assert!(message.ends_with("Restricted source"));
+            } else {
+                assert_eq!(message, "Independent");
+            }
+            e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
+        }
+    })
+    .await;
+    let mut children = 0;
+    for child in e
+        .list_chats()
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.parent_id.is_some())
+    {
+        children += 1;
+        assert!(e.list_documents(&child.id).unwrap().is_empty());
+        let saved = e.load_chat(&child.id).unwrap();
+        let turn = &saved.turns[0];
+        if turn.prompt.starts_with("Read") {
+            let sources = to_value(&turn.sources).unwrap();
+            assert_eq!(sources[0]["kind"], "delegatedArtifact");
+            assert_eq!(sources[0]["sourceId"], doc["selected"]);
+            assert!(turn.prompt.ends_with("Restricted source"));
+            assert!(e
+                .inspect_chat(&input(&a, Some(&saved), "Next"))
+                .unwrap()
+                .history
+                .is_empty());
+        } else {
+            assert_eq!(turn.prompt, "Independent");
+            assert!(turn.sources.is_empty());
+        }
+    }
+    assert_eq!(children, 2);
+    let parent = to_value(
+        e.load_document(&chat.id, doc["id"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(parent["revisions"].as_array().unwrap().len(), 3);
+    assert_eq!(parent["revisions"][2]["runId"], result.turns[0].run_id);
+    let next = e
+        .inspect_chat(&input(&a, Some(&result), "Continue"))
+        .unwrap();
+    assert_eq!(next.history.len(), 1);
+    assert_eq!(next.history[0].message.content, "Parent question");
+}
+
+#[tokio::test]
+async fn delegated_artifact_retries_edits_and_fresh_sends_keep_one_use_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    let chat = e
+        .load_chat(&e.create_chat(None, false, false).unwrap())
+        .unwrap();
+    let doc = artifact_context::document(&e, &chat, "Restricted source");
+    let mut req = options(&a, Some(&chat));
+    req.artifact = Some(artifact_context::selection(&doc));
+    let mut selected = task("Read", &[]);
+    selected["context"] = json!([0]);
+    let script = Script {
+        first: vec![selected],
+        ..Default::default()
+    };
+    execute(&e, &script, req, async {
+        let p = pending(&e).await;
+        e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
+    })
+    .await;
+    let child = e
+        .list_chats()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.parent_id.is_some())
+        .unwrap();
+    let mut current = e.load_chat(&child.id).unwrap();
+    e.update_chat(&chat.id, ChatChange::Delete).unwrap();
+    let fake = Fake::default();
+    for step in ["retry", "edit", "fresh"] {
+        let turn = &current.turns[0];
+        let prompt = if step == "edit" {
+            format!("Please {}", turn.prompt)
+        } else {
+            turn.prompt.clone()
+        };
+        let request = || {
+            let mut req = input(&a, Some(&current), &prompt);
+            if step == "fresh" {
+                req.fresh = true;
+                req.preserve_draft = true;
+                req.fresh_from = req.chat_id.take();
+                req.fresh_replace = req.head.take();
+            } else {
+                req.replace = req.head.clone();
+            }
+            req
+        };
+        assert!(e
+            .execute(request(), None, vec![], |_| panic!(), &fake)
+            .await
+            .is_err());
+        if step == "fresh" {
+            let mut unbound = request();
+            unbound.fresh_replace = None;
+            assert!(e.prepare_chat(&unbound).is_err());
+        }
+        let review = e.prepare_chat(&request()).unwrap().unwrap();
+        assert!(review.history.is_empty());
+        assert_eq!(review.prompt, prompt);
+        let review = serde_json::from_value(to_value(review).unwrap()).unwrap();
+        current = e
+            .execute(request(), Some(review), vec![], |_| {}, &fake)
+            .await
+            .unwrap();
+        let turn = &current.turns[0];
+        assert!(turn.prompt_excluded && turn.reply_excluded);
+        assert_eq!(
+            to_value(&turn.sources).unwrap()[0]["kind"],
+            "delegatedArtifact"
+        );
+        assert!(e
+            .inspect_chat(&input(&a, Some(&current), "Continue"))
+            .unwrap()
+            .history
+            .is_empty());
+        let calls = fake.calls.lock().unwrap();
+        let messages = calls.last().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, prompt);
+    }
+    let fork = e
+        .branch_chat(
+            &current.id,
+            Some(&format!("{}/assistant", current.turns[0].run_id)),
+        )
+        .unwrap();
+    e.update_chat(&current.id, ChatChange::Delete).unwrap();
+    drop(e);
+    let e = launch(&dir);
+    let inherited = e.load_chat(&fork).unwrap();
+    assert!(e.list_documents(&fork).unwrap().is_empty());
+    e.execute(
+        input(&a, Some(&inherited), "Continue"),
+        None,
+        vec![],
+        |_| {},
+        &fake,
+    )
+    .await
+    .unwrap();
+    let calls = fake.calls.lock().unwrap();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[3].len(), 1);
+    assert_eq!(calls[3][0].content, "Continue");
+}
+
+#[tokio::test]
+async fn converting_a_reply_withholds_its_tool_history_from_later_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let a = add(&e, "Home");
+    let script = Script {
+        first: vec![task("Summarize", &[])],
+        ..Default::default()
+    };
+    let chat = execute(&e, &script, options(&a, None), async {
+        let p = pending(&e).await;
+        e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
+    })
+    .await;
+    let next = || e.inspect_chat(&input(&a, Some(&chat), "Next")).unwrap();
+    assert!(next()
+        .history
+        .iter()
+        .any(|p| p.message.content.contains("Confidential findings")));
+    e.create_document(
+        &chat.id,
+        "Summary",
+        artifacts::Format::Markdown,
+        Some(&chat.turns[0].run_id),
+    )
+    .unwrap();
+    let after = next();
+    assert_eq!(after.history.len(), 1);
+    assert_eq!(after.history[0].message.content, "Parent question");
+    assert_eq!(e.load_chat(&chat.id).unwrap().turns[0].calls.len(), 1);
+}
+
+#[tokio::test]
 async fn unknown_destinations_and_extra_capabilities_cannot_be_approved() {
     let dir = tempfile::tempdir().unwrap();
     let e = launch(&dir);

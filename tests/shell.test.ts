@@ -227,3 +227,18 @@ it("keeps the shell usable when persistent webview storage is unavailable", asyn
   expect(document.body.classList.contains("theme-renascent-light")).toBe(true);
   expect((await launch()).get("textarea").isVisible()).toBe(true);
 });
+
+it("replaces the narrow sidebar with a focused artifact panel and restores the composer on Escape", async () => {
+  vi.stubGlobal("innerWidth", 440);
+  const app = await launch();
+  await key("b");
+  await app.get('[aria-label="Artifacts"]').trigger("click");
+  await vi.waitFor(() => expect(app.find('[aria-label="New artifact"]').exists()).toBe(true));
+  expect(app.find("#sidebar").exists()).toBe(false);
+  expect(app.findAll(".drawer")).toHaveLength(1);
+  expect(app.get("main").attributes("inert")).toBeDefined();
+  expect(document.activeElement).toBe(app.get('[aria-label="New artifact"]').element);
+  await key("Escape", {});
+  expect(app.get("main").attributes("inert")).toBeUndefined();
+  expect(document.activeElement).toBe(app.get('[aria-label="Message"]').element);
+});

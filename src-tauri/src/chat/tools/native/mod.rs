@@ -8,6 +8,7 @@ use crate::{
     chat::Transport,
     checkouts::{self, Checkout, Lease},
 };
+pub(crate) use files::export_text;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

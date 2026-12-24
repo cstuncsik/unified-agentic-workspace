@@ -6,6 +6,7 @@ mod delegation;
 mod limits;
 mod native;
 pub(crate) use native::allow_agent;
+pub(crate) use native::export_text;
 mod run;
 pub(crate) mod search;
 use super::{Engine, DATABASE};

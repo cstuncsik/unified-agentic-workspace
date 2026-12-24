@@ -15,6 +15,7 @@ import {
   PenLine,
   Telescope,
   Wrench,
+  Shapes,
 } from "@lucide/vue";
 import { enhanceAutosize } from "@relements/core/behaviors/autosize";
 
@@ -213,6 +214,25 @@ defineExpose({ focus, transfer: (event: DragEvent) => shelf.value?.transfer(even
       </div>
       <div v-else-if="chat.reviewDraft" class="notice">
         Child result added to your draft. Review the message and destination before sending.
+      </div>
+      <div
+        v-if="chat.artifact && !chat.editing"
+        class="notice setup revision"
+        data-testid="revise-artifact"
+      >
+        <Shapes :size="15" />
+        <span
+          >Revise {{ chat.artifact.title }} · v{{ chat.artifact.number }} · Saved source only</span
+        >
+        <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Remove artifact from message"
+          :disabled="chat.busy"
+          @click="chat.artifact = null"
+        >
+          <X :size="15" />
+        </button>
       </div>
       <div v-if="chat.toolChoice" class="notice setup">
         <button
@@ -568,6 +588,14 @@ h1 img {
 }
 .setup span {
   overflow-wrap: anywhere;
+}
+.revision {
+  color: var(--accent);
+  padding-left: 10px;
+  font-size: 12px;
+}
+.revision span {
+  flex: 1;
 }
 .error {
   color: var(--re-color-danger-text);

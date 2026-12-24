@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(dead_code))]
 
 pub mod accounts;
+pub mod artifact_docs;
 pub mod chat;
 pub mod config;
 pub mod library;

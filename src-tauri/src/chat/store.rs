@@ -1,5 +1,8 @@
 //! SQLite access stays synchronous. Transactions never span provider or keychain I/O.
-use super::{files, history, Chat, Draft, Plan, SendInput, Summary, Turn, Usage};
+use super::{
+    artifacts, context::Reference, files, history, Chat, Draft, Plan, SendInput, Summary, Turn,
+    Usage,
+};
 use crate::util::now_rfc3339;
 use rusqlite::{params, Connection, Result, Row};
 use serde::{de::DeserializeOwned, Serialize};
@@ -82,11 +85,16 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
     )?;
     let mut turns = q
         .query_map([id], |row| {
+            let run_id: String = row.get("id")?;
+            let sources: Vec<Reference> = decode(row, "sources")?;
+            let artifact_reply =
+                sources.iter().any(Reference::artifact) || artifacts::generated(db, id, &run_id)?;
             Ok(Turn {
+                artifact_reply,
                 calls: if row.get::<_, bool>("inherited")? {
                     decode(row, "calls")?
                 } else {
-                    super::tools::actions(db, &row.get::<_, String>("id")?)?
+                    super::tools::actions(db, &run_id)?
                 },
                 activity: row.get("activity")?,
                 parent_run_id: row.get("parent_run_id")?,
@@ -96,8 +104,8 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
                 } else {
                     None
                 },
-                run_id: row.get("id")?,
-                sources: decode(row, "sources")?,
+                run_id,
+                sources,
                 prompt: row.get("prompt")?,
                 text: row.get("reply")?,
                 status: row.get("status")?,
@@ -127,11 +135,14 @@ pub fn load(db: &Connection, id: &str) -> Result<Chat> {
     // A different variant may have been selected when a message was
     // excluded. Reflect those decisions in the transcript and fork snapshot.
     let suppressed = exclusions(db, id)?;
-    if !suppressed.is_empty() {
-        for turn in &mut turns {
-            turn.prompt_excluded |= suppressed.contains(&format!("{}/user", turn.run_id));
-            turn.reply_excluded |= suppressed.contains(&format!("{}/assistant", turn.run_id));
-        }
+    for turn in &mut turns {
+        // A reply converted to an artifact, a partial proposal and a
+        // delegation prompt can all duplicate the exact source. Retain the
+        // transcript without automatically forwarding another revision.
+        turn.prompt_excluded |= turn.sources.iter().any(Reference::delegated)
+            || suppressed.contains(&format!("{}/user", turn.run_id));
+        turn.reply_excluded |= (turn.artifact_reply && !turn.text.is_empty())
+            || suppressed.contains(&format!("{}/assistant", turn.run_id));
     }
     let mut q = db.prepare("SELECT usage FROM runs WHERE conversation_id=?1")?;
     let mut usage = q.query_map([id], |r| decode::<Usage>(r, "usage"))?;
@@ -199,8 +210,7 @@ pub struct Pending<'a> {
     pub input: &'a SendInput,
 }
 
-pub fn begin(db: &mut Connection, pending: Pending) -> Result<Chat> {
-    let tx = db.transaction()?;
+pub fn begin(tx: rusqlite::Transaction<'_>, pending: Pending) -> Result<Chat> {
     let now = now_rfc3339();
     let Pending {
         chat,
@@ -302,6 +312,17 @@ pub fn seal(
     if active == 1 {
         super::tools::interrupt(&tx, run)?;
         part(&tx, run, "assistant", text)?;
+        if status == "completed" {
+            // Only the accepted manifest can request a revision. Seal it
+            // with the reply so recovery never replays a proposal.
+            let sources: Vec<Reference> =
+                tx.query_row("SELECT sources FROM runs WHERE id=?1", [run], |row| {
+                    decode(row, "sources")
+                })?;
+            if let Some((id, base)) = sources.iter().find_map(Reference::revision) {
+                artifacts::propose(&tx, run, id, base, text)?;
+            }
+        }
         event(&tx, run, status)?;
     }
     tx.commit()

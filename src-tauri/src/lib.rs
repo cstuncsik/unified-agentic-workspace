@@ -28,6 +28,13 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::artifact_docs::list_documents,
+            commands::artifact_docs::load_document,
+            commands::artifact_docs::create_document,
+            commands::artifact_docs::save_document_draft,
+            commands::artifact_docs::save_document,
+            commands::artifact_docs::restore_document,
+            commands::artifact_docs::export_document,
             checkouts::workspace,
             checkouts::change_checkout,
             github::github_status,

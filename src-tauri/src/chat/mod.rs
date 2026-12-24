@@ -1,5 +1,6 @@
 //! Local conversation engine. Replay and execution have distinct
 //! entry points. Only an explicit send can reach a provider.
+pub(crate) mod artifacts;
 mod context;
 pub(crate) mod files;
 mod history;
@@ -31,9 +32,11 @@ const DATABASE: &str = "Could not save or load the conversation. Check disk spac
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendInput {
+    artifact: Option<context::Selection>,
     tools: Option<tools::Options>,
     chat_id: Option<String>,
     fresh_from: Option<String>,
+    fresh_replace: Option<String>,
     #[serde(default)]
     fresh: bool,
     #[serde(default)]
@@ -110,6 +113,8 @@ pub struct Chat {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Turn {
+    #[serde(skip)]
+    artifact_reply: bool,
     activity: Option<String>,
     parent_run_id: Option<String>,
     parent_chat_id: Option<String>,
@@ -335,10 +340,13 @@ impl Engine {
         let owner = self.active.enter(&run, None)?;
         let (plan, snapshot) = {
             let mut db = self.connection()?;
-            let mut plan = Plan::build(&db, &input)?;
+            // Authorize the same snapshot that becomes the durable run. A
+            // concurrent writer invalidating it cannot commit a stale choice.
+            let tx = db.transaction().map_err(|_| DATABASE)?;
+            let mut plan = Plan::build(&tx, &input)?;
             plan.authorize(review.as_ref(), &excluded)?;
             let snapshot = store::begin(
-                &mut db,
+                tx,
                 store::Pending {
                     chat: &chat,
                     run: &run,
@@ -351,6 +359,7 @@ impl Engine {
         };
         drop(review); // Release the renderer's copy of any images before streaming.
         update(Update::Started(snapshot));
+        let artifact = plan.artifact();
         let mut messages: Vec<_> = plan
             .review
             .history
@@ -371,6 +380,7 @@ impl Engine {
             account: plan.account,
             destination: plan.review.destination,
             messages,
+            artifact,
             catalog: plan.review.tools,
             share,
             cancel: owner.cancel.clone(),
