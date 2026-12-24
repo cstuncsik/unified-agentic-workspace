@@ -106,6 +106,28 @@ impl Share {
             deadline: Utc::now() + time,
         }
     }
+    pub fn restore(&mut self, engine: &Engine, seconds: u32) -> Result<(), String> {
+        let raw = engine
+            .connection()?
+            .query_row(
+                "SELECT budget FROM runs WHERE id=?1",
+                [&self.tree.root],
+                |r| r.get::<_, String>(0),
+            )
+            .map_err(sql)?;
+        let budget: Budget = serde_json::from_str(&raw).map_err(|_| DATABASE)?;
+        if self.limits() != &budget.limits || seconds == 0 {
+            return Err(EXHAUSTED.into());
+        }
+        let left = Duration::from_secs(seconds.into());
+        self.until = tokio::time::Instant::now() + left;
+        self.deadline = Utc::now() + left;
+        let mut ledger = self.tree.ledger.lock().map_err(|_| DATABASE)?;
+        ledger.requests = budget.requests;
+        ledger.children = budget.children;
+        ledger.micros = (budget.reserved_usd * 1e6).round() as u64;
+        Ok(())
+    }
     pub fn depth(&self) -> u32 {
         self.lineage.len() as u32
     }

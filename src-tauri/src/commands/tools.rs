@@ -44,7 +44,10 @@ pub async fn decide_tool(
     id: String,
     approve: bool,
 ) -> Result<(), String> {
-    engine.decide_tool(&id, approve)
+    if engine.decide_tool(&id, approve)? {
+        crate::automation::wake()?
+    }
+    Ok(())
 }
 #[tauri::command]
 pub async fn open_source(url: String) -> Result<(), String> {

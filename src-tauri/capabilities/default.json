@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Capability for the main window",
   "webviews": ["main"],
-  "permissions": ["core:default", "desktop-chat"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "desktop-chat"]
 }

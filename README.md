@@ -1,6 +1,6 @@
 # UAW · Unified Agentic Workspace
 
-**0.8 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_8.md)
+**0.9 development preview** · [Product requirements](docs/v1/PRD.md) · [Technical architecture](docs/v1/TECHNICAL_ARCHITECTURE.md) · [Implementation roadmap](docs/v1/IMPLEMENTATION_ROADMAP.md) · [Verification](docs/v1/VERIFICATION_0_9.md)
 
 UAW is a desktop chat client for Anthropic Messages, OpenAI Responses, Ollama, LM Studio and custom OpenAI-compatible servers. Open the app without a provider key, repository, Git, Node or agent CLI. Type a draft locally or resume a saved chat from Recents.
 
@@ -77,17 +77,34 @@ Use **Search chats** to find a title or message, including archived chats and ea
 | Resize a docked pane | Focus its divider and use the arrow keys, Home or End | Same |
 | Close a dialog or drawer | Esc | Esc |
 
+## Schedule a weekday briefing
+
+1. Open **Automations** in the sidebar. Name the briefing, write a prompt and pick weekdays, a local time and an IANA time zone. Choose how to handle missed runs and whether to receive generic notifications.
+2. Pick a destination, source chat, tools and limits. Save results to a new chat or append to a specific chat. Check the endpoint and select just the sources for this task. Changes to approved inputs can require another review.
+3. Start with **Read-only** for inspection. **Ask** saves each proposal for an explicit decision. **Preapproved** allows matching rules and pauses on exceptions. Commands, tests and commits still need individual review in this mode. **Unrestricted** allows enabled tools to act without approval using your OS permissions. They can change files, affect external services and incur charges. It requires separate consent on every save.
+4. Check scheduling status before quitting. The signed-in computer runs the task locally when available. The default combines missed runs into one catch-up. Pausing or disabling stops outstanding work and skips paused times. Use **Run now** to run manually. Open the result chat to continue it. If the outcome is uncertain, check for external effects before retrying.
+
+See [OS support, moves and uninstall cleanup](docs/v1/SCHEDULER_0_9.md). Scheduling is optional. A computer that’s off cannot run a briefing.
+
+## Dictate in quick chat
+
+In **Settings → Voice & shortcuts**, choose a separate transcription endpoint and speech model. Review that destination even if the chat model is local. Enable a global shortcut or open quick chat from the header. Start recording, then discard or choose **Stop and transcribe**. Review and edit the text before adding it to the draft. Sending is a separate action. **Open in main window** keeps the same conversation and live reply.
+
+With a registered shortcut, Close minimizes the window. **Quit UAW** exits and the shortcut becomes inactive until the next launch. Linux global shortcuts require X11. See [desktop support and privacy](docs/v1/DESKTOP_0_9.md).
+
 ## Local data
 
 UAW creates `v1/` under the OS app-data directory for `io.n8n.uaw`. The shell starts fresh and leaves 0.1 data in place. The [engine](src-tauri/src/engine.rs) resolves `chat.sqlite`, `config.json`, attachments, transcripts and worktrees there. The [chat migrations](src-tauri/src/db/chat/) have their own history. Credentials have a separate `io.n8n.uaw.v1` service name. No keychain access is needed to start the shell.
 
 SQLite stores chats, drafts, fork snapshots, partial output, prompts, memories, file bytes, the local full-text index, connection settings, permission rules, checkout paths, PR summaries, reviewed changes and tool history without application-level encryption. Keep private values out of arguments and ordinary environment variables. Only one desktop process can write a profile at a time. API keys use the OS keychain. Changing a model endpoint requires explicit confirmation to reuse a stored key. Removing an account deletes its stored key and model catalog while preserving conversations. Installed CLI logins are never used for chat.
 
+Schedules, permission choices, approval decisions, run results and desktop preferences also live in the local database. Deleting a conversation leaves automation history intact. Voice recordings stay in memory until discarded or transcribed. The app does not save audio to disk.
+
 Appearance applies immediately. **Save changes** writes executable paths, one argument per line and terminal font size. Saving preserves hand-edited `terminal.theme` colors and unknown fields. The old configuration remains separate.
 
 ## Development
 
-Use Node 22.13 or later, the pnpm version in [package.json](package.json), Rust and the [Tauri platform prerequisites](https://tauri.app/start/prerequisites/).
+Use Node 22.13 or later, the pnpm version in [package.json](package.json), Rust and the [Tauri platform prerequisites](https://tauri.app/start/prerequisites/). On Linux add ALSA development headers (`libasound2-dev` on Debian and Ubuntu).
 
 ```sh
 pnpm install --frozen-lockfile
@@ -100,7 +117,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 pnpm e2e:docker
 ```
 
-The debug application accepts an absolute `UAW_TEST_DATA_DIR` as the parent of a disposable `v1/` directory. Isolated profiles use a file-backed keystore for dummy values only. Release binaries ignore the override. The [WebDriver harness](wdio.conf.ts) isolates webview storage too. `uaw --run-due` exits immediately without opening the GUI or touching the profile.
+The debug application accepts an absolute `UAW_TEST_DATA_DIR` as the parent of a disposable `v1/` directory. Isolated profiles use a file-backed keystore for dummy values only. Release binaries ignore the override. The [WebDriver harness](wdio.conf.ts) isolates webview storage too. `uaw --run-due` runs the shared engine without the GUI. A missing database is a no-op. Use an isolated debug profile for manual tests.
 
 [Feasibility probes](docs/v1/FEASIBILITY_0_2.md) run separately from the application. The previous SDK sidecar is excluded from normal builds. Publishing, tagging and preview update feeds are separate work.
 

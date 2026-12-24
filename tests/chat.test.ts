@@ -212,6 +212,22 @@ it("streams, stops and retains a follow-up draft even after the final event", as
   await flushPromises();
   expect(app.get(".reply").text()).toBe("Hello");
   expect(app.get("article").attributes("data-status")).toBe("streaming");
+  const selected = app.get('[aria-label="Chat model"]').element;
+  await app.get('[aria-label="Open quick chat"]').trigger("click");
+  await flushPromises();
+  expect(app.get("header.quick").text()).toContain("Open in main window");
+  channel.onmessage({ runId: "run", text: "Hello while compact" });
+  await flushPromises();
+  await app.get("header.quick > button").trigger("click");
+  await flushPromises();
+  expect(app.get(".reply").text()).toContain("Hello while compact");
+  expect(app.get('[aria-label="Chat model"]').element).toBe(selected);
+  expect(app.get('textarea[aria-label="Message"]').element).toBe(composer.element);
+  expect(ipc.mock.calls.filter(([cmd]) => cmd === "send_chat")).toHaveLength(1);
+  expect(ipc.mock.calls.filter(([cmd]) => cmd === "set_quick_chat")).toEqual([
+    ["set_quick_chat", { quick: true }],
+    ["set_quick_chat", { quick: false }],
+  ]);
   await app.get('[aria-label="Stop response"]').trigger("click");
   await flushPromises();
   channel.onmessage({ runId: "run", text: "Late chunk" });

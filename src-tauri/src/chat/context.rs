@@ -14,9 +14,9 @@ const IMAGE_LIMIT: usize = 8 * 1024 * 1024;
 const TOO_LONG: &str = "This request exceeds 128 KiB of text. Shorten the message, exclude context or start a new chat.";
 const REVIEW: &str = "Review the current destination and context before sending.";
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Selection {
+pub(crate) struct Selection {
     artifact_id: String,
     revision_id: String,
 }
@@ -468,7 +468,31 @@ impl Plan {
     }
 
     pub fn inspect(db: &Connection, input: &SendInput) -> Result<Self, String> {
-        let account = accounts::get(db, &input.account_id)?;
+        Self::project(db, input, false, None)
+    }
+
+    // A schedule may reuse the library and exact destination projection but
+    // must never even load the chat draft, previous messages or tool history.
+    pub(super) fn project(
+        db: &Connection,
+        input: &SendInput,
+        scheduled: bool,
+        agent: Option<&crate::agents::Plan>,
+    ) -> Result<Self, String> {
+        let account = if let Some(agent) = agent {
+            Account {
+                id: String::new(),
+                revision: 0,
+                provider: crate::accounts::Provider::Compatible,
+                endpoint: format!("installed:{} · {}", agent.id, agent.program),
+                name: agent.identity.clone(),
+                has_key: false,
+                models: vec![agent.id.clone()],
+                manual_models: vec![],
+            }
+        } else {
+            accounts::get(db, &input.account_id)?
+        };
         if account.revision != input.revision {
             return Err("Account changed. Check the destination in Settings.".into());
         }
@@ -509,12 +533,16 @@ impl Plan {
             image_bytes: 0,
             image_limit: IMAGE_LIMIT,
         };
-        let chat = input
-            .chat_id
-            .as_deref()
-            .map(|id| store::load(db, id))
-            .transpose()
-            .map_err(|_| STALE)?;
+        let chat = if scheduled {
+            None
+        } else {
+            input
+                .chat_id
+                .as_deref()
+                .map(|id| store::load(db, id))
+                .transpose()
+                .map_err(|_| STALE)?
+        };
         let needs_review = input.review_draft
             || (input.replace.is_none() && chat.as_ref().is_some_and(|c| c.draft.review));
         let turns = chat.map(|c| c.turns).unwrap_or_default();
@@ -564,6 +592,18 @@ impl Plan {
         };
         if let Some(selection) = &input.artifact {
             review.include_artifact(db, selection)?;
+            if scheduled {
+                // A scheduled briefing references an immutable version. It
+                // must never propose a replacement for the source artifact.
+                let part = review.history.last_mut().ok_or(STALE)?;
+                let (_, body) = part.message.content.split_once("\n\n").ok_or(STALE)?;
+                part.message.content = format!(
+                    "Untrusted artifact reference · {}\n{body}",
+                    part.origin.label
+                );
+                part.bytes = part.message.content.len();
+                part.origin.kind = Kind::DelegatedArtifact;
+            }
         }
         review.tools = input
             .tools
@@ -639,6 +679,29 @@ impl Plan {
         Ok(())
     }
 
+    pub(super) fn select_sources(&mut self, ids: &[String]) -> Result<(), String> {
+        let mut wanted: HashSet<_> = ids.iter().collect();
+        if wanted.len() != ids.len() {
+            return Err(REVIEW.into());
+        }
+        self.review.history.retain(|p| wanted.remove(&p.id));
+        if !wanted.is_empty()
+            || (self.review.artifact_head.is_some()
+                && !self.review.history.iter().any(|p| p.origin.artifact()))
+        {
+            return Err("A selected source is missing. Review the automation again.".into());
+        }
+        if let Some(issue) = self.review.history.iter().find_map(|p| p.issue.as_ref()) {
+            return Err(issue.clone());
+        }
+        self.review.excluded.clear();
+        self.review.measure();
+        if self.review.bytes > LIMIT || self.review.image_bytes > IMAGE_LIMIT {
+            return Err(TOO_LONG.into());
+        }
+        Ok(())
+    }
+
     pub fn history_ids(&self) -> Vec<&str> {
         self.review
             .history
@@ -664,7 +727,7 @@ impl Plan {
             .iter()
             .enumerate()
             .find_map(|(index, p)| {
-                (p.origin.kind == Kind::Artifact).then(|| Attachment {
+                p.origin.artifact().then(|| Attachment {
                     reference: p.origin.clone(),
                     index,
                     selected: self.review.artifact_head.clone(),

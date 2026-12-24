@@ -181,6 +181,7 @@ export async function toolsFixture() {
   const toolCalls: Call[] = [];
   const queries: string[] = [];
   let stopped = false;
+  let holdQuery = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     const json = (value: object) => {
@@ -189,6 +190,12 @@ export async function toolsFixture() {
     };
     if (req.method === "GET" && url.pathname === "/search") {
       queries.push(url.searchParams.get("q") ?? "");
+      // Simulate an observable external action followed by a worker crash
+      // before the client can receive a response.
+      if (holdQuery) {
+        holdQuery = false;
+        return;
+      }
       const result = {
         url: source,
         title: "Island Park visitor guide",
@@ -237,6 +244,9 @@ export async function toolsFixture() {
     requests,
     toolCalls,
     queries,
+    holdNextQuery() {
+      holdQuery = true;
+    },
     get stopped() {
       return stopped;
     },

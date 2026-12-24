@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import {
+  CalendarClock,
   ChevronRight,
   CornerDownRight,
   Ellipsis,
@@ -33,6 +34,7 @@ const emit = defineEmits<{
   temporary: [];
   open: [id: string, runId?: string];
   settings: [];
+  automations: [];
   created: [];
 }>();
 const chat = useChatStore();
@@ -248,6 +250,18 @@ function move(event: KeyboardEvent, row?: ChatRow) {
         "
       >
         <Shapes :size="18" /> Artifacts
+      </button>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        aria-label="Automations"
+        aria-haspopup="dialog"
+        @click="
+          clearSearch();
+          emit('automations');
+        "
+      >
+        <CalendarClock :size="18" /> Automations
       </button>
     </nav>
     <section ref="history" aria-label="Chat history">

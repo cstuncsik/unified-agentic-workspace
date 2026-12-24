@@ -192,6 +192,21 @@ async fn custom_agent_requires_live_trust_and_cannot_read_the_workspace() {
     assert!(result.success);
     assert_eq!(result.input, Some(21));
     assert_eq!(result.text, "The fixture verified the selected change.");
+    // A separate worker has no live desktop trust registry. It must use
+    // just the already approved one-shot identity and recheck its binary.
+    let worker = Engine::worker(engine.profile().clone()).unwrap();
+    let result = delegate(
+        &worker,
+        &plan,
+        &c,
+        "Selected context",
+        rx.clone(),
+        |_| {},
+        || Ok(()),
+    )
+    .await;
+    assert!(result.success);
+    assert_eq!(result.input, Some(21));
     fs::write(dir.path().join("private"), "hidden").unwrap();
     fs::write(
         &program,
@@ -202,6 +217,7 @@ async fn custom_agent_requires_live_trust_and_cannot_read_the_workspace() {
     )
     .unwrap();
     assert!(prepare(&engine, "custom", &c).is_err());
+    assert!(recheck(&worker, &plan, &c).is_err());
     let cmd = local_command(program.to_str().unwrap(), "--uaw-once").unwrap();
     let rejected = process::run(cmd, b"", rx, |_| {}, 4096, Duration::from_secs(5)).await;
     assert!(!rejected.success);

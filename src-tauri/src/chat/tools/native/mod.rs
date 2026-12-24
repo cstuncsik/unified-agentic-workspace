@@ -313,7 +313,7 @@ async fn preview(c: &Checkout, call: &Call) -> Result<Preview, String> {
 }
 
 // A dropped future cannot prove that its descendants exited.
-pub(super) struct ProcessLease(pub Option<Lease>);
+pub(in crate::chat) struct ProcessLease(pub Option<Lease>);
 impl Drop for ProcessLease {
     fn drop(&mut self) {
         if let Some(lease) = self.0.as_ref() {
@@ -390,7 +390,7 @@ impl<T: Transport> Execution<'_, T> {
             _=>"Ask once · Only the changes below"
         }.into();
         p.can_approve = true;
-        if !self.permit(&p, false).await? {
+        if !self.permit(&mut p, false).await? {
             return Ok("Denied.".into());
         }
         let result = self.apply_native(&p, c, call, plan).await;
@@ -461,12 +461,16 @@ impl<T: Transport> Execution<'_, T> {
                 let chat = self.chat.clone();
                 let cancel = self.cancel.clone();
                 let target = c.clone();
+                let worker_run = self.engine.headless().then(|| self.run.clone());
                 let id = tokio::task::spawn_blocking(move || {
                     let _lease = lease;
                     commit::apply(&target, &commit, &plan.fingerprint, || {
                         let db = db.lock().map_err(|_| super::DATABASE)?;
                         if *cancel.borrow() || cancel.has_changed().is_err() || !share.live() {
                             return Err("Stopped.".into());
+                        }
+                        if let Some(id) = &worker_run {
+                            crate::chat::scheduled::check(&db, id)?;
                         }
                         catalog.check(&db, &chat)
                     })

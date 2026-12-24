@@ -103,6 +103,21 @@ impl<T: Transport> Execution<'_, T> {
         if task.goal.trim().is_empty() || share.depth() >= share.limits().depth {
             return Err(DENIED.into());
         }
+        // Child authority is the intersection of the reviewed grant and
+        // requested tools. A background delegate cannot change identities.
+        if self.engine.headless() {
+            let mode = super::policy::plan(&*self.engine.connection()?, &self.run)?.mode;
+            if task.agent.is_some()
+                || task.account.is_some()
+                || task
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| m != &self.destination.model)
+                || (!task.tools.is_empty() && mode != crate::automation::Mode::Unrestricted)
+            {
+                return Err(DENIED.into());
+            }
+        }
         let wants_native = task.tools.iter().any(|name| native::handles(name));
         let checkout = match task.checkout.as_deref() {
             Some(choice) => {
@@ -414,7 +429,7 @@ impl<T: Transport> Execution<'_, T> {
             "sharedLimits": child.catalog.options.limits
         });
         p.can_approve = true;
-        if !self.permit(&p, false).await? {
+        if !self.permit(&mut p, false).await? {
             return Ok("Delegation denied.".into());
         }
         let run = new_id();
@@ -495,7 +510,7 @@ impl<T: Transport> Execution<'_, T> {
             inbound.destination = target(&self.destination);
             inbound.scope = format!("Share once from {}", target(&turn.destination));
             inbound.can_approve = true;
-            if !self.permit(&inbound, false).await? {
+            if !self.permit(&mut inbound, false).await? {
                 self.finish(&p, "denied", "Findings withheld.", &[])?;
                 return Ok("Findings withheld.".into());
             }

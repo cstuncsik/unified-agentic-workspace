@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from "vue";
 import GithubSettings from "./github/GithubSettings.vue";
-import { GitPullRequest, Cable, SlidersHorizontal, Wrench, X } from "@lucide/vue";
+import { GitPullRequest, Cable, SlidersHorizontal, Wrench, X, Mic } from "@lucide/vue";
+import DesktopSettings from "./DesktopSettings.vue";
 import { useAppConfigStore } from "../stores/appConfig";
 import { useConfirm } from "../composables/useConfirm";
 import type { EditConfig } from "../types/appConfig";
@@ -9,9 +10,12 @@ import ThemeToggle from "./ThemeToggle.vue";
 import ProvidersView from "./ProvidersView.vue";
 
 const ToolsView = defineAsyncComponent(() => import("./tools/ToolsView.vue"));
-type Section = "general" | "providers" | "tools" | "github";
-const props = defineProps<{ providers?: boolean; tools?: boolean }>();
-const section = ref<Section>(props.tools ? "tools" : props.providers ? "providers" : "general");
+type Section = "general" | "providers" | "tools" | "github" | "desktop";
+const props = defineProps<{ providers?: boolean; tools?: boolean; voice?: boolean }>();
+const section = ref<Section>(
+  props.voice ? "desktop" : props.tools ? "tools" : props.providers ? "providers" : "general",
+);
+const desktopView = ref<InstanceType<typeof DesktopSettings>>();
 const toolsView = ref<InstanceType<typeof ToolsView>>();
 const providersView = ref<InstanceType<typeof ProvidersView>>();
 const emit = defineEmits<{ close: [] }>();
@@ -58,6 +62,7 @@ onMounted(async () => {
 
 async function switchTo(next: Section) {
   if (section.value === next) return;
+  if (desktopView.value && !(await desktopView.value.canLeave())) return;
   if (providersView.value && !(await providersView.value.canLeave())) return;
   if (toolsView.value && !(await toolsView.value.canLeave())) return;
   section.value = next;
@@ -65,6 +70,7 @@ async function switchTo(next: Section) {
 
 async function close() {
   if (submitting.value) return;
+  if (desktopView.value && !(await desktopView.value.canLeave())) return;
   if (toolsView.value && !(await toolsView.value.canLeave())) return;
   if (providersView.value && !(await providersView.value.canLeave())) return;
   if (
@@ -162,8 +168,20 @@ async function save() {
       >
         <GitPullRequest :size="16" />GitHub
       </button>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="section === 'desktop'"
+        data-testid="desktop-tab"
+        @click="switchTo('desktop')"
+      >
+        <Mic :size="16" /> Voice &amp; shortcuts
+      </button>
     </nav>
-    <div v-if="section === 'github'" class="re-dialog__body"><GithubSettings /></div>
+    <div v-if="section === 'desktop'" class="re-dialog__body">
+      <DesktopSettings ref="desktopView" @providers="switchTo('providers')" />
+    </div>
+    <div v-else-if="section === 'github'" class="re-dialog__body"><GithubSettings /></div>
     <div v-else-if="section === 'tools'" class="re-dialog__body">
       <ToolsView ref="toolsView" />
     </div>
@@ -274,7 +292,8 @@ nav {
 }
 nav button {
   color: var(--re-color-text-muted);
-  padding-inline: 14px;
+  padding-inline: 10px;
+  font-size: 13px;
 }
 nav button[aria-pressed="true"] {
   color: var(--accent);

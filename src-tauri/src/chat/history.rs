@@ -128,7 +128,7 @@ impl Engine {
                 // The deferred head FK lets us delete just this chat's runs.
                 let tx = db.transaction().map_err(|_| DATABASE)?;
                 let busy: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM runs WHERE conversation_id=?1 AND status IN ('pending','streaming'))",
+                    "SELECT EXISTS(SELECT 1 FROM runs WHERE conversation_id=?1 AND (status IN ('pending','streaming') OR occurrence IN (SELECT id FROM occurrences WHERE finished IS NULL)))",
                     [id], |r| r.get(0),
                 ).map_err(|_| DATABASE)?;
                 if busy {

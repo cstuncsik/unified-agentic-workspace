@@ -5,7 +5,8 @@ import { GitBranch, Globe, Network, Server, Settings2, Wrench, X } from "@lucide
 import { listIntegrations } from "../../api/tools";
 import { useChatStore } from "../../stores/chat";
 import { useLibraryStore } from "../../stores/library";
-import type { Integration, Limits, RunOptions } from "../../types/tools";
+import RunLimitFields from "./RunLimitFields.vue";
+import type { Integration, RunOptions } from "../../types/tools";
 
 const emit = defineEmits<{ close: []; settings: [] }>();
 const chat = useChatStore();
@@ -25,14 +26,6 @@ const options = ref<RunOptions>({
     ? { ...previous.limits }
     : { seconds: 300, requests: 12, concurrency: 3, depth: 2, children: 6, spendUsd: null },
 });
-const fields = [
-  ["seconds", "Time (seconds)", 5, 3600],
-  ["requests", "Model requests", 1, 64],
-  ["concurrency", "Concurrent tasks", 1, 8],
-  ["children", "Child runs", 0, 24],
-  ["depth", "Nesting levels", 0, 5],
-] as const;
-const cap = ref<number | "">(options.value.limits.spendUsd ?? "");
 const dialog = ref<HTMLDialogElement>();
 const connections = shallowRef<Integration[]>([]);
 const loading = ref(true);
@@ -51,7 +44,7 @@ const blocked = computed(
     (!!mode.value &&
       (!checkouts.active ||
         ((mode.value === "execute" || (agent.value && options.value.delegate)) &&
-          cap.value !== ""))) ||
+          options.value.limits.spendUsd !== null))) ||
     (options.value.searchId && !selected.value) ||
     (options.value.mcp && !servers.value.length) ||
     (options.value.delegate && (!options.value.limits.children || !options.value.limits.depth)),
@@ -69,13 +62,11 @@ onMounted(async () => {
 
 function apply() {
   if (blocked.value || chat.busy) return;
-  const limits: Limits = { ...options.value.limits, spendUsd: cap.value === "" ? null : cap.value };
   const provider = selected.value;
   chat.toolChoice = {
     projectId: scope,
     options: {
       ...options.value,
-      limits,
       ...(mode.value && checkouts.active
         ? {
             coding: {
@@ -221,44 +212,7 @@ function apply() {
       <section>
         <h3>Shared limits</h3>
         <p>Limits apply to this run and all its children. They reset after sending.</p>
-        <div class="limits">
-          <label v-for="[key, label, min, max] in fields" :key="key"
-            >{{ label }}
-            <input
-              class="re-input"
-              v-model.number="options.limits[key]"
-              :data-testid="'limit-' + key"
-              type="number"
-              :min="min"
-              :max="max"
-              required
-            />
-          </label>
-          <label
-            >Hard cap (USD)
-            <input
-              class="re-input"
-              data-testid="limit-spendUsd"
-              type="number"
-              v-model.number="cap"
-              min="0.000001"
-              max="100000"
-              step="any"
-              placeholder="None"
-            />
-          </label>
-        </div>
-        <p
-          v-if="options.delegate && (!options.limits.children || !options.limits.depth)"
-          role="alert"
-        >
-          Delegation requires at least one child and one nesting level.
-        </p>
-        <p v-if="cap !== ''">
-          Hard caps require gpt-4o-mini at the standard OpenAI endpoint with search, MCP, installed
-          agents and command execution off. Each request reserves the maximum cost. To use time and
-          request limits alone, clear this field.
-        </p>
+        <RunLimitFields v-model="options.limits" :delegate="options.delegate" />
       </section>
     </form>
     <footer class="re-dialog__footer">
@@ -327,20 +281,6 @@ section {
 section p {
   margin-top: 5px;
 }
-.limits {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-block: 12px;
-  gap: 10px 14px;
-}
-.limits label {
-  font-size: 13px;
-  margin: 0;
-  min-width: 0;
-}
-.limits input {
-  min-width: 0;
-}
 .server {
   border-left: 2px solid var(--re-color-border-strong);
   padding-left: 9px;
@@ -353,9 +293,6 @@ section p {
   font-weight: 550;
 }
 @media (max-width: 510px) {
-  .limits {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .row select {
     max-width: 100%;
   }

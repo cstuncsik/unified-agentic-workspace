@@ -432,14 +432,24 @@ pub(crate) fn prepare(engine: &Engine, id: &str, checkout: &Checkout) -> Result<
         return Err(RESTRICTED.into());
     }
     let verified = engine.agents.local()?;
-    let fresh = plan(engine, id, Path::new(&checkout.path))?;
+    recheck(engine, &verified, checkout)?;
+    Ok(verified)
+}
+
+// A worker can only use the previously probed, sandboxed one-shot identity.
+// Never probe CLI login or use credentials as part of a scheduled wake.
+pub(crate) fn recheck(engine: &Engine, verified: &Plan, checkout: &Checkout) -> Result<(), String> {
+    if verified.id != "custom" || verified.args != ["--uaw-once"] {
+        return Err(RESTRICTED.into());
+    }
+    let fresh = plan(engine, "custom", Path::new(&checkout.path))?;
     if fresh.fingerprint != verified.fingerprint
         || fresh.program != verified.program
         || !fresh.args.is_empty()
     {
         return Err(STALE.into());
     }
-    Ok(verified)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -479,7 +489,9 @@ pub(crate) async fn delegate(
     progress: impl FnMut(&str) + Send,
     authorize: impl FnOnce() -> Result<(), String> + Send,
 ) -> Outcome {
-    if prepare(engine, &plan.id, c).as_ref() != Ok(plan) {
+    if recheck(engine, plan, c).is_err()
+        || (!engine.headless() && prepare(engine, &plan.id, c).as_ref() != Ok(plan))
+    {
         return Outcome::failed(STALE);
     }
     let Ok(cmd) = local_command(&plan.program, "--uaw-once") else {

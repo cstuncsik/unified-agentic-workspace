@@ -1,6 +1,6 @@
 [package]
 name = "uaw"
-version = "0.8.0-dev.0"
+version = "0.9.0-dev.0"
 description = "Unified Agentic Workspace"
 authors = ["you"]
 edition = "2021"
@@ -27,9 +27,13 @@ serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
+chrono-tz = "0.10"
+tauri-plugin-global-shortcut = "~2.3"
+notify-rust = "4"
+cpal = "0.16"
 dirs = "6"
 libc = "0.2"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "query"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "query", "multipart"] }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time", "process", "io-util"] }
 futures-util = "0.3"
 regex = "1"
@@ -56,6 +60,7 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["async-secret-service", "crypto-rust"] }
+secret-service = { version = "4", features = ["crypto-rust"] }
 
 # Stdio trust checks hash the executable before every launch. Large runtimes
 # should fit within the same preflight timeout in debug builds and releases.

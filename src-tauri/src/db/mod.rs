@@ -22,6 +22,7 @@ const CHAT_MIGRATIONS: &[Migration] = &[
     (9, "github", include_str!("chat/0009_github.sql")),
     (10, "coding", include_str!("chat/0010_coding.sql")),
     (11, "artifacts", include_str!("chat/0011_artifacts.sql")),
+    (12, "automations", include_str!("chat/0012_automations.sql")),
 ];
 
 pub fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
@@ -213,6 +214,11 @@ mod tests {
         upgrade_active_profile(10);
     }
 
+    #[test]
+    fn populated_v08_keeps_artifact_and_draft_without_granting_worker_access() {
+        upgrade_active_profile(11);
+    }
+
     fn upgrade_active_profile(schema: usize) {
         use crate::engine::{Engine, Profile};
         use serde_json::{json, to_value};
@@ -248,7 +254,7 @@ mod tests {
             INSERT INTO permissions VALUES('server','p','run','fingerprint','ask',NULL);
             UPDATE local_profile SET policy=5,selected_chat='fork';
         "#).unwrap();
-        if schema == 10 {
+        if schema >= 10 {
             tx.execute_batch(r#"
                 INSERT INTO repositories VALUES('repo','/fixture','repo-id');
                 INSERT INTO checkouts VALUES('wt','repo','/fixture','/fixture/.git','wt-id','demo','managed',0);
@@ -272,6 +278,11 @@ mod tests {
             [&draft],
         )
         .unwrap();
+        if schema == 11 {
+            tx.execute_batch("INSERT INTO artifacts VALUES('main','doc','Title','v1','now',NULL,NULL,0);
+             INSERT INTO artifact_revisions VALUES('main','doc','v1',1,'markdown','source',NULL,'user','now',NULL,NULL,0);
+             UPDATE artifacts SET draft='draft',draft_base='v1',draft_version=1 WHERE id='doc';").unwrap();
+        }
         for (id, status, decision) in [
             ("done", "completed", Some("approve")),
             ("waiting", "approval", None),
@@ -304,14 +315,26 @@ mod tests {
             assert_eq!(
                 db.query_row("SELECT count(*) FROM checkouts", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                i64::from(schema == 10)
+                i64::from(schema >= 10)
             );
             assert_eq!(
                 db.query_row("SELECT count(*) FROM artifacts", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                0
+                i64::from(schema == 11)
             );
-            if schema == 10 {
+            assert!(!db
+                .prepare("SELECT 1 FROM schedules")
+                .unwrap()
+                .exists([])
+                .unwrap());
+            if schema == 11 {
+                assert!(db
+                    .prepare("SELECT 1 FROM artifacts WHERE draft='draft' AND selected='v1'")
+                    .unwrap()
+                    .exists([])
+                    .unwrap());
+            }
+            if schema >= 10 {
                 assert!(db
                     .query_row(
                         "SELECT c.checkout_id='wt' AND p.coding='inspect' AND g.number=7
@@ -326,7 +349,7 @@ mod tests {
                 db.query_row("SELECT policy FROM local_profile", [], |r| r
                     .get::<_, i64>(0))
                     .unwrap(),
-                5 + i64::from(schema == 10)
+                5 + i64::from(schema >= 10)
             );
         }
     }

@@ -13,11 +13,12 @@ import type { ContextPart, Review } from "../types/chat";
 import { toolJson } from "../utils/tools";
 import { budget, byteSize } from "../utils/context";
 
-const props = defineProps<{ review: Review; editable?: boolean }>();
+const props = defineProps<{ review: Review; editable?: boolean; automation?: boolean }>();
 const excluded = defineModel<string[]>("excluded", { default: () => [] });
 const size = computed(() => budget(props.review, excluded.value));
 const icons = {
   artifact: Shapes,
+  delegatedArtifact: Shapes,
   tool: Wrench,
   instructions: Settings2,
   history: MessageCircle,
@@ -25,6 +26,9 @@ const icons = {
   file: FileText,
   passage: NotebookTabs,
 };
+function artifact(item: ContextPart) {
+  return item.kind === "artifact" || item.kind === "delegatedArtifact";
+}
 
 // Reference and memory messages include their scope in the wire text.
 // Keep it intact and add only provenance that is absent from that text.
@@ -78,7 +82,7 @@ function toggle(id: string) {
       </p>
     </div>
     <div class="prompt-preview">
-      <strong>{{ editable ? "New message" : "Draft" }}</strong>
+      <strong>{{ automation ? "Prompt" : editable ? "New message" : "Draft" }}</strong>
       <p v-if="review.delegatedPrompt">
         This message may contain artifact source from a delegated task. Check the text before
         sending, even in a new chat. Later requests exclude this message and its reply.
@@ -108,25 +112,39 @@ function toggle(id: string) {
         }}
       </p>
       <details v-if="review.tools.definitions.length">
-        <summary>{{ review.tools.definitions.length }} tool definitions sent to the model</summary>
+        <summary>
+          {{ review.tools.definitions.length }}
+          {{ review.tools.definitions.length === 1 ? "tool definition" : "tool definitions" }} sent
+          to the model
+        </summary>
         <pre class="content" v-scrollable>{{ toolJson(review.tools.definitions) }}</pre>
       </details>
-      <p v-if="editable">A new chat keeps the limits and turns off tools.</p>
+      <p v-if="editable && !automation">A new chat keeps the limits and turns off tools.</p>
     </div>
     <template v-if="review.history.length">
       <h3>
-        {{ editable ? "Include in request" : "Context to send" }}
+        {{
+          automation ? "Include on each run" : editable ? "Include in request" : "Context to send"
+        }}
         <span>{{ review.history.length - excluded.length }} of {{ review.history.length }}</span>
       </h3>
-      <p v-if="editable">
+      <p v-if="automation">
+        Only checked sources go to this destination. This selection leaves your chat settings
+        unchanged.
+      </p>
+      <p v-else-if="editable">
         Unchecked messages and files stay excluded in this chat. A new chat sends just your message.
       </p>
       <p v-else>
         Review files, instructions and memory before sending. Earlier replies may still quote
         removed files.
       </p>
-      <p v-if="review.history.some((part) => part.kind === 'artifact')">
-        The selected artifact version is shared once. Excluding it skips the revision request.
+      <p v-if="review.history.some(artifact)">
+        {{
+          automation
+            ? "The pinned version is included on each run. Return to Access to remove it."
+            : "The selected artifact version is shared once. Excluding it skips the revision request."
+        }}
       </p>
       <component
         :is="editable ? 'label' : 'div'"
@@ -141,6 +159,7 @@ function toggle(id: string) {
           v-if="editable"
           type="checkbox"
           :checked="!excluded.includes(item.id)"
+          :disabled="automation && artifact(item)"
           :value="item.id"
           :aria-label="'Include ' + item.label"
           @change="toggle(item.id)"
@@ -152,7 +171,7 @@ function toggle(id: string) {
               item.kind === 'history' ||
               item.kind === 'instructions' ||
               item.kind === 'tool' ||
-              item.kind === 'artifact'
+              artifact(item)
             "
             >{{ item.label }}</strong
           >
@@ -160,7 +179,7 @@ function toggle(id: string) {
           <p v-if="item.content" v-scrollable class="content">{{ item.content }}</p>
           <img v-if="item.image" :src="item.image" :alt="item.label" />
           <p v-if="item.issue && !excluded.includes(item.id)" role="alert">{{ item.issue }}</p>
-          <p v-if="editable && item.issue && !item.image">
+          <p v-if="editable && !automation && item.issue && !item.image">
             Unchecking this file skips it for this request only.
           </p>
         </div>
