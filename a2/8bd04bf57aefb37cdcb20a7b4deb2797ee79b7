@@ -1,0 +1,137 @@
+.github/workflows/artifact-preview.yml
+  s_dda92b1849c1ad::t_20e7505e77dde7 31-32
+.github/workflows/e2e.yml
+  s_dda92b1849c1ad::t_a9db866426b59f 8-10,23-24
+.github/workflows/keystore.yml
+  s_dda92b1849c1ad::t_bb2762b2203568 18-20,34-35
+.github/workflows/release.yml
+  s_dda92b1849c1ad::t_a00da5615395cd 1-3,9-21,23-24,27-28,31-33,41,43,46,50-51,58,65-73,78-81,83-95,97-100,102-105
+LICENSE
+  s_65f4917ba37bd6::t_ae60a5ac8bb2b0 1-23
+docs/v1/AUDIT_1_0.md
+  s_dda92b1849c1ad::t_8133fa5a110bc2 1-24
+docs/v1/RELEASE_NOTES_1_0.md
+  s_dda92b1849c1ad::t_bf42b568c2081e 1-16
+e2e/installed/alsa.conf
+  s_dda92b1849c1ad::t_4d87a67b875a04 1-9
+e2e/legacy-fixture.ts
+  s_65f4917ba37bd6::t_1c2a976c2cfb55 1-72
+e2e/specs/automations.e2e.ts
+  s_65f4917ba37bd6::t_491bc5d966d2f8 119-124,413-425,433-452,479-487
+e2e/specs/coding.e2e.ts
+  s_65f4917ba37bd6::t_94e360172fdd6b 3,191-240
+e2e/specs/restart.e2e.ts
+  s_65f4917ba37bd6::t_bbb69471928542 2,10
+package.json
+  s_dda92b1849c1ad::t_d55c4fb8538100 4
+scripts/appimage-notices.mjs
+  s_dda92b1849c1ad::t_f82d67478b1639 1-70
+scripts/installed-linux.sh
+  s_dda92b1849c1ad::t_79804d0c592b26 1-57
+scripts/notice-sources/alloc-stdlib.txt
+  s_65f4917ba37bd6::t_d9fddff783d671 1-12
+scripts/notice-sources/dasp-sample.txt
+  s_65f4917ba37bd6::t_01413751cf8e31 1-21
+scripts/notice-sources/dlopen2.txt
+  s_65f4917ba37bd6::t_e1014b80b4120e 1-23
+scripts/notice-sources/emscripten.txt
+  s_65f4917ba37bd6::t_9618d9288590d8 1-101
+scripts/notice-sources/feather.txt
+  s_65f4917ba37bd6::t_510f61f13651fe 1-21
+scripts/notice-sources/mac-notification-sys.txt
+  s_65f4917ba37bd6::t_204eb9e71a839c 1-21
+scripts/notice-sources/musl.txt
+  s_65f4917ba37bd6::t_d371f711417116 1-193
+scripts/notice-sources/objc2.txt
+  s_65f4917ba37bd6::t_2301c5b8d9b41d 1-34
+scripts/notice-sources/saxes.txt
+  s_65f4917ba37bd6::t_b47b9282682f37 1-64
+scripts/notice-sources/simd.txt
+  s_65f4917ba37bd6::t_cd88ccef5d0d3b 1-21
+scripts/notice-sources/vue-devtools.txt
+  s_65f4917ba37bd6::t_47177494f6f9eb 1-21
+scripts/notice-sources/webview2-loader.txt
+  s_65f4917ba37bd6::t_518f8a7df3037a 1-27
+scripts/notice-sources/webview2-rs.txt
+  s_65f4917ba37bd6::t_10127dda35a4b3 1-21
+scripts/notices.test.mjs
+  s_dda92b1849c1ad::t_e909eab6f617bf 1-89
+scripts/release/build.mjs
+  s_dda92b1849c1ad::t_b8225c433d6d34 1-161
+scripts/release/debian.mjs
+  s_dda92b1849c1ad::t_7db9cbd794d44a 1-43
+scripts/release/fixtures.mjs
+  s_dda92b1849c1ad::t_185251945e7b70 1-42
+scripts/release/installed.mjs
+  s_dda92b1849c1ad::t_1555b50beebd22 1-237
+scripts/release/manifest.mjs
+  s_dda92b1849c1ad::t_7ac2465626e87d 1-129
+scripts/release/manifest.test.mjs
+  s_dda92b1849c1ad::t_4d1490a4291b67 1-115
+scripts/release/packages.mjs
+  s_dda92b1849c1ad::t_f9b596b6671f8e 1-124
+scripts/release/rehearsal.mjs
+  s_dda92b1849c1ad::t_8ed4db263a8823 1-51
+scripts/run-e2e.sh
+  s_dda92b1849c1ad::t_ba78a3397d4958 23
+src-tauri/Cargo.lock
+  s_65f4917ba37bd6::t_9c1149b77d2b82 129-137,643-653,1093-1103,1472-1481,2391-2399,2406,2910-2915,3352-3363,3459-3472,5021-5031,5182-5213,5279,5732,5745,5754,5761,6963-6972,7238-7249
+src-tauri/Cargo.toml
+  s_65f4917ba37bd6::t_94508667b252cd 3,5,31-33
+src-tauri/Info.plist
+  s_65f4917ba37bd6::t_cad665f336110e 5-6
+src-tauri/examples/release_probe.rs
+  s_dda92b1849c1ad::t_18d11648646eb2 1-81
+src-tauri/permissions/main.toml
+  s_65f4917ba37bd6::t_b121f324b0a95a 6-8
+src-tauri/src/agents/terminal.rs
+  s_65f4917ba37bd6::t_56461add49ea1c 47-50
+src-tauri/src/chat/mod.rs
+  s_65f4917ba37bd6::t_f5f5258894f2a8 201-204
+src-tauri/src/voice/mod.rs
+  s_65f4917ba37bd6::t_bba759439e61f4 72-75
+src-tauri/windows/hooks.nsh
+  s_65f4917ba37bd6::t_113502a24bbe46 1-20
+src/App.vue
+  s_65f4917ba37bd6::t_24f4c9a424efa0 26-27,57-58,164-165,246,376,458
+src/components/SettingsView.vue
+  s_65f4917ba37bd6::t_5c8363be924804 4-6,15-22,24-32,80,88,146,152,197-205,207-210,299
+src/components/UpdateBanner.vue
+  s_65f4917ba37bd6::t_92c4557ba7667d 2,5-6,10-26,31-32,35-39,41-43
+src/components/UpdateSettings.vue
+  s_65f4917ba37bd6::t_0e783b4ea58566 1-188
+src/composables/useUpdater.ts
+  s_65f4917ba37bd6::t_bbd453c5866c59 1-5,7-20,22-30,32-44,46-47,49,53-54,56-59,61,65-68,71-127
+src/stores/chat.ts
+  s_65f4917ba37bd6::t_23225c52c8e1d8 635-640,642
+tests/updates.test.ts
+  s_dda92b1849c1ad::t_febd89c33194fb 1-176
+vite.config.ts
+  s_dda92b1849c1ad::t_87a78d466ef591 1,10-11,24,26-32,39-40,42,67-69
+wdio.conf.ts
+  s_65f4917ba37bd6::t_5d6682bae11bdd 9,11-12,24-32,52-59,72-73,101-126,169-172,177-183,191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a28bd04bf57aefb37cdcb20a7b4deb2797ee79b7",
+  "prompts": {},
+  "sessions": {
+    "s_65f4917ba37bd6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "10ba74b2-8430-4b2d-925b-fda3aaf9d118",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    },
+    "s_dda92b1849c1ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97da4e6a-7972-4d56-bacf-364e606b071d",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
