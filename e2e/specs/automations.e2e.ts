@@ -4,7 +4,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { $, browser, expect } from "@wdio/globals";
-import { addAccount, capture, control, input, model, open, saved, submit, test } from "../chat";
+import {
+  addAccount,
+  capture,
+  control,
+  input,
+  model,
+  open,
+  saved,
+  submit,
+  test,
+  quitOnXvfb,
+  xvfb,
+  review,
+} from "../chat";
 import { attach } from "../files";
 import { toolsFixture } from "../tools";
 
@@ -375,5 +388,56 @@ describe("Background automations", function () {
         await exited;
       }
     }
+  });
+
+  it("runs a selected-source briefing entirely after Quit and continues it on reopen", async function () {
+    if (!xvfb) this.skip();
+    const name = "Sunrise briefing";
+    await click("Automations");
+    await click("New automation");
+    await control("Automation name").setValue(name);
+    await control("Automation prompt").setValue(prompt);
+    await next();
+    await control("Source chat").selectByVisibleText(source);
+    await control("Automation search").waitForEnabled();
+    await center('[aria-label="Automation search"]');
+    await control("Automation search").selectByVisibleText("Island index");
+    await next();
+    await $('[aria-label^="Include This chat · Route.txt"]').click();
+    await save();
+    await click("Close automations");
+    const queries = fixture.queries.length;
+    const before = fixture.requests.length;
+    await quitOnXvfb();
+    // Check that the desktop has released the exclusive profile lock.
+    execFileSync("flock", ["-w", "5", path.join(profile(), "v1", "desktop.lock"), "true"]);
+    due(60, name);
+    expect(await once(worker(), "exit")).toEqual([0, null]);
+    expect(fixture.queries).toHaveLength(queries + 1);
+    const body = JSON.stringify(fixture.requests.slice(before));
+    expect(body).toContain(selectedText);
+    expect(body).not.toContain(privateText);
+    expect(body).not.toContain(draft);
+
+    await browser.reloadSession();
+    await desktop();
+    await control("Automations").waitForDisplayed({ timeout: 30000 });
+    await click("Automations");
+    await click("View " + name);
+    await state("completed", 1);
+    await latest().$('[data-testid="open-result"]').click();
+    await saved(prompt);
+    const followUp = "What should I pack for the visit?";
+    await submit(followUp);
+    await review().waitForDisplayed();
+    await review().$("button=Send selected").click();
+    await saved(followUp);
+    expect(fixture.requests).toHaveLength(before + 3);
+    const sent = JSON.stringify(fixture.requests.at(-1));
+    expect(sent).toContain(prompt);
+    expect(sent).toContain("Island Park is open");
+    expect(sent).toContain(followUp);
+    expect(fixture.queries).toHaveLength(queries + 1);
+    await capture("continued-briefing");
   });
 });

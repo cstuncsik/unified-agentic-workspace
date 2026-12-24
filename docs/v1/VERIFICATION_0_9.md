@@ -7,7 +7,7 @@
 1. Use a disposable debug profile and a loopback chat provider. Add a search integration returning a known answer. Create a chat with two text files and leave a draft in it.
 2. In **Automations → New automation**, choose weekdays at 08:00 in Europe/Budapest. Keep the default catch-up policy. Select that chat, the local model and the search integration. Use **Read-only**, review the exact endpoint and check just the first file. Save to a new chat.
 3. In the isolated profile automatic registration is intentionally off. Use the [WebDriver fixture](../../e2e/specs/automations.e2e.ts) to advance the UTC deadline and invoke the real binary. Two simultaneous workers produce one occurrence, one search and two provider requests, including the continuation with the search result. The other file, chat history, draft and private reasoning are absent from the wire payload.
-4. Open the result and continue in the regular composer. Return to the source chat and check its draft. Switch to append mode, start a slow reply, quit and reopen the desktop. The worker retains ownership. Stop from the chat and reopen to see the partial response.
+4. For the full round trip on Xvfb, the fixture uses **Quit UAW**, checks that the window and desktop lock are gone, then invokes the worker while the app is closed. After relaunching, it opens the result, reviews the context and verifies that the next request includes the original briefing and the follow-up. Also return to the source chat and check its draft. Switch to append mode, start a slow reply, quit and reopen the desktop. The worker retains ownership. Stop from the chat and reopen to see the partial response.
 5. Repeat with **Ask**. Close the desktop while an exact action is pending. Reopen and inspect it. Only an explicit decision permits continuation. Try **Preapproved** with the reviewed search query. A different query requires a new decision. In **Unrestricted**, read the warning, consent for just that automation and stop the harmless sleep fixture in the temporary checkout. Disable the rule.
 6. For an actual scheduled wake with UAW fully quit, follow the [isolated OS probe](SCHEDULER_0_9.md#repeat-the-isolated-os-wake). It runs a single temporary job under the signed-in user. The automatic test uses a synthetic account and verifies one completed result after reopening the profile.
 
@@ -22,6 +22,7 @@ These are Linux WebKitGTK captures of the application with synthetic data. The i
 | Review a pending action | [Light](screenshots/0.9/approval-light.png) · [Narrow](screenshots/0.9/approval-narrow.png) |
 | Inspect output and usage | [Dark](screenshots/0.9/result-dark.png) · [Light](screenshots/0.9/result-light.png) · [Narrow](screenshots/0.9/result-narrow.png) |
 | Interrupt and recover | [Stop](screenshots/0.9/stop-light.png) · [Narrow](screenshots/0.9/stop-narrow.png) · [Uncertain outcome](screenshots/0.9/recovery-light.png) · [Live worker after restart](screenshots/0.9/worker-reopened.png) |
+| Reopen after Quit | [Briefing and follow-up in the same conversation](screenshots/0.9/continued-briefing.png) |
 | Configure dictation and a shortcut | [Dark](screenshots/0.9/shortcut-settings-dark.png) · [Light](screenshots/0.9/shortcut-settings-light.png) · [Narrow](screenshots/0.9/shortcut-settings-narrow.png) |
 | Record and edit a transcript | [Recording](screenshots/0.9/voice-recording-dark.png) · [Review](screenshots/0.9/voice-review-light.png) · [Quick chat review](screenshots/0.9/voice-review-narrow.png) |
 | Continue the same chat | [Compact stream](screenshots/0.9/quick-chat-dark.png) · [Main window](screenshots/0.9/quick-chat-handoff.png) · [Restored draft](screenshots/0.9/quick-chat-light.png) |
@@ -46,7 +47,7 @@ The baseline came from an archive of main at [b6f9e15](https://github.com/cstunc
 | --- | --- | --- |
 | Rust on macOS arm64 | 344 unit, 1 headless passed | 372 unit, 3 headless passed. Three opt-in probes excluded from the normal run |
 | Vue and TypeScript | 121 tests, both type checks and build passed | 143 tests, both type checks and production build passed |
-| Linux arm64, WebKitGTK and Xvfb | 43 cases across 12 specs passed | 53 cases across 14 specs passed |
+| Linux arm64, WebKitGTK and Xvfb | 43 cases across 12 specs passed | 54 cases across 14 specs passed |
 | Isolated OS wake | Earlier marker probe only | Actual macOS worker execution verified separately |
 
 Run from the repository root with the [development prerequisites](../../README.md#development).

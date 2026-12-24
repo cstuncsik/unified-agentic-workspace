@@ -1,18 +1,14 @@
 import { $, browser, expect } from "@wdio/globals";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { addAccount, capture, control, input, model, test } from "../chat";
+import { addAccount, capture, control, input, model, test, quitOnXvfb, xvfb } from "../chat";
 
 const transcript = "Summarize the notes from yesterday’s ferry crossing.";
 const prompt = "Summarize the notes from yesterday’s crossing and suggest a departure time.";
 const followUp = "Include the last ferry home.";
-const xvfb =
-  process.platform === "linux" &&
-  process.env.DISPLAY === ":99" &&
-  (process.env.UAW_XVFB_SHORTCUTS === "1" || process.env.UAW_XVFB_CAPTURE === "1");
 let base: string;
 let helper: string;
 const uploads: string[] = [];
@@ -193,26 +189,7 @@ describe("voice input and quick chat", () => {
   });
 
   it("restores the same stopped conversation, draft and shortcut without replay", async () => {
-    if (xvfb) {
-      await $("button*=Settings").click();
-      await test("desktop-tab").click();
-      await $("button=Quit UAW").click();
-      const quit = test("confirm-dialog").$('button[data-variant="danger"]');
-      await quit.waitForDisplayed();
-      // Let the script return to WebDriver before closing its native app.
-      await browser.execute(() => {
-        window.setTimeout(() => {
-          document
-            .querySelector<HTMLButtonElement>(
-              '[data-testid="confirm-dialog"] button[data-variant="danger"]',
-            )
-            ?.click();
-        }, 100);
-      });
-      await browser.waitUntil(
-        () => spawnSync("xdotool", ["search", "--name", "^UAW"]).status === 1,
-      );
-    }
+    if (xvfb) await quitOnXvfb();
     await browser.reloadSession();
     await $('article[data-status="stopped"]').waitForDisplayed({ timeout: 30_000 });
     await expect(input()).toHaveValue(followUp);
