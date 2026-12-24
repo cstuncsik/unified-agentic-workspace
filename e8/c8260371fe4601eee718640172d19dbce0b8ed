@@ -1,0 +1,25 @@
+src-tauri/Cargo.toml
+  s_dda92b1849c1ad::t_1503795dfb3621 3,30-33,36,63
+src/components/AutomationsView.vue
+  s_dda92b1849c1ad::t_d1cd9bb6a12db9 1-500
+src/components/automations/AutomationEditor.vue
+  s_dda92b1849c1ad::t_84fc4d7d3cd99c 1-488
+tests/automations.test.ts
+  s_dda92b1849c1ad::t_1b25b38a1ae69d 1-525
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e8c8260371fe4601eee718640172d19dbce0b8ed",
+  "prompts": {},
+  "sessions": {
+    "s_dda92b1849c1ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97da4e6a-7972-4d56-bacf-364e606b071d",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
