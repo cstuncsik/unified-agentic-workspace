@@ -1,54 +1,73 @@
 $ErrorActionPreference = 'Stop'
-# Never return raw CIM diagnostics, which can include paths and account names.
+# Report only the failed operation. Native diagnostics can include user data.
 $failureStage = 10
 trap { exit $failureStage }
-Import-Module ($PSHOME + '\Modules\ScheduledTasks')
-$failureStage = 11
+$service = [Activator]::CreateInstance([Type]::GetTypeFromProgID('Schedule.Service'))
+$service.Connect()
+$folder = $service.GetFolder('\')
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-$name = 'io.n8n.uaw.v1.wake.' + $identity.User.Value
+$sid = $identity.User.Value
+$name = 'io.n8n.uaw.v1.wake.' + $sid
 $marker = 'Managed by UAW v1'
+
+# Include hidden jobs in conflict detection. Never overwrite an unrelated
+# task, even if it appeared between discovery and a create-only registration.
 function Get-WakeTask {
-    Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -eq $name }
+    foreach ($item in $folder.GetTasks(1)) {
+        if ($item.Name -eq $name) { return $item }
+    }
 }
+function Test-Owner($definition) {
+    return ($definition.RegistrationInfo.Description -eq $marker -and
+        $definition.Actions.Count -eq 1 -and
+        $definition.Actions.Item(1).Type -eq 0 -and
+        $definition.Actions.Item(1).Arguments -eq '--run-due' -and
+        $definition.Principal.LogonType -eq 3 -and
+        $definition.Principal.RunLevel -eq 0 -and
+        ($definition.Principal.UserId -eq $sid -or $definition.Principal.UserId -eq $identity.Name))
+}
+function Test-Worker($job) {
+    if (!$job -or !$job.Enabled) { return $false }
+    $definition = $job.Definition
+    return ((Test-Owner $definition) -and
+        $definition.Actions.Item(1).Path -eq $env:UAW_WORKER -and
+        $definition.Triggers.Count -eq 1 -and
+        $definition.Triggers.Item(1).Repetition.Interval -eq 'PT1M')
+}
+
+$failureStage = 11
 $existing = Get-WakeTask
-if ($existing -and ($existing.Description -ne $marker -or $existing.Actions.Count -ne 1 -or
-                   $existing.Actions[0].Arguments -ne '--run-due')) {
-    exit 2
-}
+if ($existing -and !(Test-Owner $existing.Definition)) { exit 2 }
 if (!$env:UAW_WORKER) {
     $failureStage = 13
     if ($existing) {
-        if ($env:UAW_UNINSTALL -and $existing.Actions[0].Execute -ne $env:UAW_UNINSTALL) { exit 2 }
-        if ($existing.State -eq 'Running') { exit 13 }
-        Unregister-ScheduledTask -InputObject $existing -Confirm:$false
+        if ($env:UAW_UNINSTALL -and $existing.Definition.Actions.Item(1).Path -ne $env:UAW_UNINSTALL) { exit 2 }
+        if ($existing.State -eq 4) { exit 13 } # TASK_STATE_RUNNING
+        $folder.DeleteTask($name, 0)
         if (Get-WakeTask) { exit 13 }
     }
     exit 0
 }
-# Re-registering an unchanged job would postpone its next wake.
-if ($existing -and $existing.State -ne 'Disabled' -and
-    $existing.Actions[0].Execute -eq $env:UAW_WORKER -and
-    $existing.Principal.LogonType -eq 'Interactive' -and
-    $existing.Triggers[0].Repetition.Interval -eq 'PT1M') {
-    exit 0
-}
+# Re-registering a matching task would postpone its next wake.
+if (Test-Worker $existing) { exit 0 }
+
 $failureStage = 12
-$action = New-ScheduledTaskAction -Execute $env:UAW_WORKER -Argument '--run-due'
-$principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
-$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-$task = @{
-    TaskName = $name
-    TaskPath = '\'
-    Description = $marker
-    Action = $action
-    Principal = $principal
-    Trigger = $trigger
-    Settings = $settings
-}
-if ($existing) { $task.Force = $true }
-Register-ScheduledTask @task | Out-Null
-$check = Get-WakeTask
-if (!$check -or $check.State -eq 'Disabled' -or $check.Actions[0].Execute -ne $env:UAW_WORKER -or
-    $check.Triggers[0].Repetition.Interval -ne 'PT1M') { exit 12 }
+$definition = $service.NewTask(0)
+$definition.RegistrationInfo.Description = $marker
+$definition.Principal.UserId = $sid
+$definition.Principal.LogonType = 3 # TASK_LOGON_INTERACTIVE_TOKEN
+$definition.Principal.RunLevel = 0 # TASK_RUNLEVEL_LUA
+$definition.Settings.StartWhenAvailable = $true
+$definition.Settings.DisallowStartIfOnBatteries = $false
+$definition.Settings.StopIfGoingOnBatteries = $false
+$definition.Settings.MultipleInstances = 2 # TASK_INSTANCES_IGNORE_NEW
+$trigger = $definition.Triggers.Create(1) # TASK_TRIGGER_TIME
+$trigger.StartBoundary = [DateTime]::Now.AddMinutes(1).ToString('s', [Globalization.CultureInfo]::InvariantCulture)
+$trigger.Repetition.Interval = 'PT1M'
+$action = $definition.Actions.Create(0) # TASK_ACTION_EXEC
+$action.Path = $env:UAW_WORKER
+$action.Arguments = '--run-due'
+$flags = if ($existing) { 4 } else { 2 } # TASK_UPDATE or TASK_CREATE
+$null = $folder.RegisterTaskDefinition($name, $definition, $flags, $sid, $null, 3)
+if (!(Test-Worker (Get-WakeTask))) { exit 12 }
 exit 0

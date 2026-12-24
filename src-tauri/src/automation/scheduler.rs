@@ -86,9 +86,14 @@ fn executable() -> Result<String, String> {
 // Run only fixed, native scheduler utilities. Never pass through scheduler
 // diagnostics since they can include usernames, paths or job environments.
 fn run(mut cmd: Command) -> Result<Output, String> {
+    // Windows consumes only the exit code. Never let PowerShell block
+    // the scheduler while writing to an unread pipe.
+    #[cfg(windows)]
+    cmd.stdout(Stdio::null());
+    #[cfg(unix)]
+    cmd.stdout(Stdio::piped());
     let mut child = cmd
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| platform::HELP)?;

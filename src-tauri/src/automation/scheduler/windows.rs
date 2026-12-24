@@ -22,7 +22,7 @@ fn installed(worker: Option<&str>, uninstall: Option<&str>) -> Result<(), String
         Some(2) => {
             Err("A different scheduled task uses UAW’s name. Review it in Task Scheduler.".into())
         }
-        Some(10) => Err("Windows scheduling tools unavailable. Check the ScheduledTasks module in Windows PowerShell.".into()),
+        Some(10) => Err("Couldn’t connect to Windows Task Scheduler. Check the service and reopen UAW.".into()),
         Some(11) => Err("Couldn’t read scheduled tasks. Check the Task Scheduler service and your account permissions.".into()),
         Some(12) => Err("Couldn’t register the repeating task. Check Task Scheduler permissions and reopen UAW.".into()),
         Some(13) => Err("Couldn’t remove the scheduled task. Wait for the worker to stop and retry.".into()),
@@ -38,13 +38,13 @@ fn command(worker: Option<&str>, uninstall: Option<&str>, script: &str) -> Resul
     cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
         .current_dir(&system)
         .env_clear()
-        // Use only Windows' own CIM, WMI and PowerShell tools, including
+        // Use only Windows system tools and its built-in PowerShell, including
         // when the desktop was opened from a different PowerShell version.
         .env("PSModulePath", shell.join("Modules"))
         .env("ComSpec", system.join("cmd.exe"))
         .env(
             "PATH",
-            std::env::join_paths([system.join("Wbem"), shell, system, root]).map_err(|_| HELP)?,
+            std::env::join_paths([shell, system, root]).map_err(|_| HELP)?,
         );
     for key in [
         "SystemRoot",
