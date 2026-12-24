@@ -1,0 +1,22 @@
+.github/workflows/keystore.yml
+  h_185149a9116e02 93-97
+docs/v1/VERIFICATION_1_0.md
+  h_185149a9116e02 27-29
+scripts/release/installed.mjs
+  h_185149a9116e02 45-47,78-88,98,101-102,122-123,130,134-140,144-154,167-173,176,181,189-190,227,241,247-248,251,261,263,275,286-298
+src-tauri/src/automation/scheduler/task.ps1
+  h_185149a9116e02 2-6,19,22,24,35,52-53
+src-tauri/src/automation/scheduler/windows.rs
+  h_185149a9116e02 3-5,19-37,39-48,52-53,57,60-62,74,76-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1d86f205fd7fb76a542c7b9502f4191049abdb06",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
