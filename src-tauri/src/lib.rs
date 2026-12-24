@@ -1,10 +1,13 @@
 //! Desktop adapters. Legacy coding integrations stay outside the application boot path.
 mod accounts;
 mod agents;
+mod automation;
 mod chat;
+pub use automation::headless;
 mod checkouts;
 mod commands;
 mod db;
+mod desktop;
 pub mod engine;
 mod github;
 mod mcp;
@@ -16,6 +19,7 @@ mod schema;
 mod services;
 mod strict_json;
 mod util;
+mod voice;
 
 use engine::{Engine, Profile};
 use tauri::Manager;
@@ -25,9 +29,24 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             app.manage(Engine::open(Profile::resolve()?)?);
+            app.manage(voice::Microphone::default());
+            desktop::install(app);
+            automation::startup(app.handle().clone());
             Ok(())
         })
+        .on_window_event(desktop::window_event)
         .invoke_handler(tauri::generate_handler![
+            desktop::desktop_preferences,
+            desktop::save_desktop_preferences,
+            desktop::set_quick_chat,
+            desktop::quit_desktop,
+            voice::prepare_dictation,
+            voice::record_dictation,
+            voice::end_dictation,
+            automation::list_automations,
+            automation::inspect_automation,
+            automation::save_automation,
+            automation::automation_action,
             commands::artifact_docs::list_documents,
             commands::artifact_docs::load_document,
             commands::artifact_docs::create_document,
@@ -95,7 +114,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building UAW")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Reopen { .. }) {
+                desktop::show(app);
+            }
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<voice::Microphone>().cancel();
                 app.state::<Engine>().active.shutdown();
                 app.state::<Engine>().agents.shutdown();
             }

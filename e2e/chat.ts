@@ -1,6 +1,6 @@
 import { browser, $, expect } from "@wdio/globals";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 
 export const test = (name: string) => $('[data-testid="' + name + '"]');
@@ -108,4 +108,29 @@ export async function submit(text: string) {
   await input().setValue(text);
   await control("Send message").waitForEnabled();
   await control("Send message").click();
+}
+
+export const xvfb =
+  process.platform === "linux" &&
+  process.env.DISPLAY === ":99" &&
+  (process.env.UAW_XVFB_SHORTCUTS === "1" || process.env.UAW_XVFB_CAPTURE === "1");
+
+export async function quitOnXvfb() {
+  if (!xvfb) throw new Error("Only quit the isolated desktop fixture.");
+  await $("button*=Settings").click();
+  await test("desktop-tab").click();
+  await $("button=Quit UAW").click();
+  const quit = test("confirm-dialog").$('button[data-variant="danger"]');
+  await quit.waitForDisplayed();
+  // Let the script return to WebDriver before closing its native app.
+  await browser.execute(() => {
+    window.setTimeout(() => {
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="confirm-dialog"] button[data-variant="danger"]',
+        )
+        ?.click();
+    }, 100);
+  });
+  await browser.waitUntil(() => spawnSync("xdotool", ["search", "--name", "^UAW"]).status === 1);
 }

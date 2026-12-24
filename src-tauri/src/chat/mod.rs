@@ -5,6 +5,7 @@ mod context;
 pub(crate) mod files;
 mod history;
 pub(crate) mod library;
+pub(crate) mod scheduled;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -277,6 +278,7 @@ impl Engine {
         let mut chat = store::load(&db, id).map_err(|_| DATABASE)?;
         if let Some(turn) = chat.turns.last_mut() {
             if matches!(turn.status.as_str(), "pending" | "streaming")
+                && !scheduled::owned(&db, &turn.run_id)?
                 && !self
                     .active
                     .0
@@ -314,7 +316,11 @@ impl Engine {
     }
 
     pub fn stop_chat(&self, run: &str) -> Result<(), String> {
-        self.active.stop(Some(run))
+        self.active.stop(Some(run))?;
+        if !self.headless() {
+            crate::automation::stop_chat(self, run)?;
+        }
+        Ok(())
     }
 
     pub async fn send_chat(

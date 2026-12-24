@@ -7,6 +7,8 @@ mod limits;
 mod native;
 pub(crate) use native::allow_agent;
 pub(crate) use native::export_text;
+pub(super) use native::ProcessLease;
+mod policy;
 mod run;
 pub(crate) mod search;
 use super::{Engine, DATABASE};
@@ -77,13 +79,13 @@ pub(super) struct Citation {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Options {
+pub(crate) struct Options {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     coding: Option<native::Selection>,
     search_id: Option<String>,
     mcp: bool,
     delegate: bool,
-    limits: Limits,
+    pub(in crate::chat) limits: Limits,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -95,7 +97,7 @@ pub(super) struct Catalog {
     pub destinations: Vec<String>,
     pub options: Options,
     project: Option<String>,
-    membership: i64,
+    pub(in crate::chat) membership: i64,
 }
 fn namespace(id: &str, name: &str) -> String {
     let hash = format!("{:x}", Sha256::digest(format!("{id}/{name}")));
@@ -113,7 +115,7 @@ fn policy(db: &Connection) -> Result<i64, String> {
         .map_err(sql)
 }
 impl Options {
-    pub fn catalog(
+    pub(super) fn catalog(
         &self,
         db: &Connection,
         account: &Account,
@@ -277,5 +279,86 @@ impl Catalog {
             .iter()
             .find(|t| t.name == call.name)
             .is_some_and(|t| crate::schema::validate(&t.schema, &call.arguments).is_ok())
+    }
+}
+
+impl Catalog {
+    pub(super) fn validate_schedule(
+        &mut self,
+        db: &Connection,
+        plan: &crate::automation::Plan,
+    ) -> Result<(), String> {
+        use crate::automation::Mode;
+        if self
+            .options
+            .coding
+            .as_ref()
+            .is_some_and(|s| s.agent().is_some())
+            || self.roots.as_ref().is_some_and(|r| r.alternate.is_some())
+        {
+            return Err("Select a single checkout for this automation.".into());
+        }
+        if plan.agent.is_some()
+            && (!self.definitions.is_empty() || self.options.limits.spend_usd.is_some())
+        {
+            return Err("Local agents require no tools or spending cap.".into());
+        }
+        if plan.mode == Mode::ReadOnly {
+            let approved = if self.options.mcp {
+                config::list(db, self.project.as_deref())?
+                    .into_iter()
+                    .flat_map(|i| {
+                        i.tools
+                            .into_iter()
+                            .filter(|t| t.permission == "readOnly" && t.definition.read_only)
+                            .map(move |t| namespace(&i.id, &t.definition.name))
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                vec![]
+            };
+            if self.definitions.iter().any(|d| {
+                !matches!(d.name.as_str(), "read_file" | "git_diff" | "web_search")
+                    && !approved.contains(&d.name)
+            }) {
+                return Err("Read-only requires inspection tools and read-only MCP grants. Disable delegation and writes.".into());
+            }
+        }
+        for (d, label) in self.definitions.iter().zip(&mut self.destinations) {
+            if d.name == "web_search" {
+                if let Some(destination) = label.strip_suffix(" · Ask") {
+                    *label = destination.into()
+                }
+            } else if native::handles(&d.name) {
+                *label = label.replacen(" · Ask · ", " · ", 1);
+            }
+        }
+        if plan.rules.len() > 64 || (plan.mode != Mode::Preapproved && !plan.rules.is_empty()) {
+            return Err("Use up to 64 exact rules in Preapproved mode.".into());
+        }
+        for rule in &plan.rules {
+            if matches!(
+                rule.tool.as_str(),
+                "git_commit" | "run_command" | "run_tests"
+            ) {
+                return Err("Commands, tests and commits require a live review of the executable or changes.".into());
+            }
+            let args = crate::strict_json::parse(rule.arguments_text.as_bytes())
+                .map_err(|_| "Use unique keys in each JSON object.")?;
+            if rule.arguments_text.len() > 16384
+                || !args.is_object()
+                || !safe_args(&args)
+                || !self.authorized(&Call {
+                    name: rule.tool.clone(),
+                    arguments: args,
+                })
+            {
+                return Err("Check the tool name and exact arguments. Remove secrets and match the tool schema.".into());
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn has_checkout(&self) -> bool {
+        self.roots.is_some()
     }
 }

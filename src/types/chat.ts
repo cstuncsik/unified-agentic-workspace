@@ -112,7 +112,15 @@ export interface ContextPart {
   role: "user" | "assistant" | "system";
   content: string;
   version: number;
-  kind: "history" | "instructions" | "memory" | "file" | "passage" | "tool" | "artifact";
+  kind:
+    | "history"
+    | "instructions"
+    | "memory"
+    | "file"
+    | "passage"
+    | "tool"
+    | "artifact"
+    | "delegatedArtifact";
   label: string;
   bytes: number;
   image: string | null;

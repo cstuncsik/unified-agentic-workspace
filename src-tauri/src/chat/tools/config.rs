@@ -312,7 +312,7 @@ impl Engine {
         current(&*self.connection()?, &i.id, i.revision)?;
         i.key_ref
             .as_deref()
-            .map(|r| accounts::read_key(self.profile().keystore().as_ref(), r))
+            .map(|r| self.read_credential(r))
             .transpose()
     }
     pub(super) fn invalidate_discovery(&self, i: &Integration) -> Result<(), String> {

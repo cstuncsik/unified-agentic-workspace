@@ -7,6 +7,9 @@ import {
   PanelRight,
   SquarePen,
   MessageCircleDashed,
+  PanelsTopLeft,
+  Maximize2,
+  MessageSquareText,
 } from "@lucide/vue";
 import { useChatStore } from "./stores/chat";
 import { useArtifactsStore } from "./stores/artifacts";
@@ -22,10 +25,12 @@ import PaneDivider from "./components/PaneDivider.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import SettingsView from "./components/SettingsView.vue";
 import { useConfirm } from "./composables/useConfirm";
+import { useQuickChat } from "./composables/useQuickChat";
 import { hint, shortcutFor } from "./shortcuts";
 
 const ChatTranscript = defineAsyncComponent(() => import("./components/ChatTranscript.vue"));
 const ArtifactsView = defineAsyncComponent(() => import("./components/ArtifactsView.vue"));
+const AutomationsView = defineAsyncComponent(() => import("./components/AutomationsView.vue"));
 import { useCheckouts } from "./stores/checkouts";
 const checkouts = useCheckouts();
 const chat = useChatStore();
@@ -45,8 +50,14 @@ const library = useLibraryStore();
 const { draft } = storeToRefs(chat);
 const providerSettings = ref(false);
 const toolSettings = ref(false);
+const voiceSettings = ref(false);
 const settingsOpen = ref(false);
+const automationsOpen = ref(false);
 const detailsOpen = ref(false);
+const { quick, resizing, showQuickChat } = useQuickChat(
+  () => composer.value?.focus(),
+  (message) => (chat.error = message),
+);
 const screenWidth = ref(window.innerWidth);
 const compact = computed(() => screenWidth.value < 760);
 const fitsBothPanes = computed(() => screenWidth.value >= 1060);
@@ -55,9 +66,10 @@ const sidebarWidth = ref(268);
 const detailsWidth = ref(332);
 const artifactWidth = ref(490);
 const panelOpen = computed(() => detailsOpen.value || !!artifacts.page);
-const sidebarDrawer = computed(() => compact.value && sidebarOpen.value);
+const sidebarDrawer = computed(() => !quick.value && compact.value && sidebarOpen.value);
 const detailsDrawer = computed(
-  () => panelOpen.value && (sidebarOpen.value ? !fitsBothPanes.value : compact.value),
+  () =>
+    !quick.value && panelOpen.value && (sidebarOpen.value ? !fitsBothPanes.value : compact.value),
 );
 const artifactMax = computed(() =>
   detailsDrawer.value
@@ -68,6 +80,7 @@ watch(
   () => artifacts.page,
   (page) => {
     if (!page) return;
+    if (quick.value) void showQuickChat(false);
     if (sidebarDrawer.value) sidebarOpen.value = false;
     detailsOpen.value = false;
   },
@@ -100,7 +113,7 @@ watch(
   { flush: "post" },
 );
 watch(compact, (small) => {
-  sidebarOpen.value = !small;
+  if (!quick.value && !resizing.value) sidebarOpen.value = !small;
 });
 
 async function toggleSidebar() {
@@ -144,9 +157,10 @@ function revise() {
   void nextTick(() => composer.value?.focus());
 }
 
-function openSettings(providers = false, tools = false) {
+function openSettings(providers = false, tools = false, voice = false) {
   providerSettings.value = providers;
   toolSettings.value = tools;
+  voiceSettings.value = voice;
   settingsOpen.value = true;
 }
 
@@ -201,11 +215,13 @@ function handleKey(event: KeyboardEvent) {
     event.defaultPrevented ||
     event.isComposing ||
     confirming.value ||
-    settingsOpen.value
+    settingsOpen.value ||
+    automationsOpen.value
   )
     return;
   if (event.key === "Escape") {
-    if (panelOpen.value) closePanel();
+    if (quick.value) void showQuickChat(false);
+    else if (panelOpen.value) closePanel();
     else if (sidebarDrawer.value) void toggleSidebar();
     else if (chat.editing && !chat.busy) chat.cancelEdit();
     return;
@@ -213,7 +229,11 @@ function handleKey(event: KeyboardEvent) {
   const shortcut = shortcutFor(event);
   if (shortcut) {
     event.preventDefault();
-    if (!event.repeat) void actions[shortcut]();
+    if (!event.repeat) {
+      if (quick.value && ["sidebar", "search", "context"].includes(shortcut)) {
+        void showQuickChat(false).then(() => actions[shortcut]());
+      } else void actions[shortcut]();
+    }
   }
 }
 onMounted(() => {
@@ -231,6 +251,7 @@ onUnmounted(() => {
   <div class="shell" @dragover.prevent @drop.prevent>
     <aside
       v-if="sidebarOpen"
+      v-show="!quick"
       id="sidebar"
       ref="sidebar"
       aria-label="Sidebar"
@@ -243,6 +264,7 @@ onUnmounted(() => {
         ref="history"
         @collapse="toggleSidebar"
         @settings="openSettings"
+        @automations="automationsOpen = true"
         @new-chat="navigate()"
         @temporary="temporary"
         @open="navigate"
@@ -258,7 +280,19 @@ onUnmounted(() => {
       />
     </aside>
     <main :inert="sidebarDrawer || detailsDrawer || undefined">
-      <header>
+      <header v-if="quick" class="quick">
+        <MessageSquareText :size="17" /><strong>Quick chat</strong>
+        <ChatPath v-if="chat.current" :path="chat.path" @open="navigate" />
+        <button
+          class="re-button"
+          data-variant="secondary"
+          :disabled="resizing"
+          @click="showQuickChat(false)"
+        >
+          <Maximize2 :size="15" /> Open in main window
+        </button>
+      </header>
+      <header v-else>
         <template v-if="!sidebarOpen">
           <button
             ref="expandButton"
@@ -312,6 +346,16 @@ onUnmounted(() => {
           }}</span>
         </button>
         <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Open quick chat"
+          title="Open quick chat"
+          :disabled="resizing"
+          @click="showQuickChat(true)"
+        >
+          <PanelsTopLeft :size="17" />
+        </button>
+        <button
           v-if="!detailsOpen"
           ref="detailsButton"
           class="re-button icon"
@@ -335,6 +379,7 @@ onUnmounted(() => {
           v-model="draft"
           @providers="openSettings(true)"
           @tools="openSettings(false, true)"
+          @voice="openSettings(false, false, true)"
         />
       </div>
     </main>
@@ -346,6 +391,7 @@ onUnmounted(() => {
     />
     <aside
       v-if="panelOpen"
+      v-show="!quick"
       :aria-label="artifacts.page ? 'Artifact panel' : 'Chat details'"
       class="context"
       :class="{ drawer: detailsDrawer }"
@@ -396,10 +442,12 @@ onUnmounted(() => {
       @cancel="chat.pending = null"
       @approve="chat.approve"
     />
+    <AutomationsView v-if="automationsOpen" @close="automationsOpen = false" @open="navigate" />
     <SettingsView
       v-if="settingsOpen"
       :providers="providerSettings"
       :tools="toolSettings"
+      :voice="voiceSettings"
       @close="settingsOpen = false"
     />
     <ConfirmDialog />
@@ -459,6 +507,22 @@ header {
   padding: 0 16px;
   gap: 2px;
 }
+.quick {
+  gap: 7px;
+  color: var(--accent);
+  font-size: 13px;
+  border-bottom: 1px solid var(--re-color-border);
+}
+.quick strong,
+.quick button {
+  flex: none;
+}
+.quick button {
+  margin-left: auto;
+  padding-inline: 11px;
+  gap: 7px;
+  font-size: 13px;
+}
 .project,
 .temporary {
   display: inline-flex;
@@ -510,7 +574,7 @@ header .git {
     display: none;
   }
 }
-header .temporary ~ [aria-label="Open chat details"] {
+header .temporary ~ [aria-label="Open quick chat"] {
   margin-left: auto;
 }
 .conversation {

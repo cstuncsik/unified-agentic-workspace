@@ -81,7 +81,7 @@ fn normalize_endpoint(value: &str) -> Result<String, String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
-fn valid_model(id: &str) -> bool {
+pub(crate) fn valid_model(id: &str) -> bool {
     !id.is_empty() && id.len() <= 512 && id.trim() == id && !id.chars().any(char::is_control)
 }
 
@@ -211,6 +211,33 @@ impl Engine {
         Ok(stored)
     }
 
+    pub(crate) fn read_credential(&self, key_ref: &str) -> Result<String, String> {
+        // The ordinary keyring backend explicitly calls Unlock on Linux.
+        // Background work must fail visibly instead of triggering that UI.
+        #[cfg(target_os = "linux")]
+        if self.headless() && !self.profile().is_isolated() {
+            use secret_service::{blocking::SecretService, EncryptionType};
+            let locked = "Unlock your OS keychain and retry the automation.";
+            let service = SecretService::connect(EncryptionType::Dh).map_err(|_| locked)?;
+            let found = service
+                .search_items(std::collections::HashMap::from([
+                    ("service", crate::engine::KEYCHAIN_SERVICE),
+                    ("username", key_ref),
+                    ("target", "default"),
+                ]))
+                .map_err(|_| locked)?;
+            if !found.locked.is_empty() || found.unlocked.len() != 1 {
+                return Err(locked.into());
+            }
+            let secret = found.unlocked[0].get_secret().map_err(|_| locked)?;
+            return String::from_utf8(secret)
+                .ok()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| locked.into());
+        }
+        read_key(self.profile().keystore().as_ref(), key_ref)
+    }
+
     pub(crate) fn credential(&self, account: &Account) -> Result<Option<String>, String> {
         let _guard = self.accounts_lock.lock().map_err(|_| DATABASE)?;
         let current = self.current_account(&account.id, account.revision)?;
@@ -222,7 +249,7 @@ impl Engine {
         let Some(key_ref) = current.key_ref else {
             return Ok(None);
         };
-        read_key(self.profile().keystore().as_ref(), &key_ref).map(Some)
+        self.read_credential(&key_ref).map(Some)
     }
 
     pub(crate) fn save_account(&self, input: AccountInput) -> Result<Account, String> {

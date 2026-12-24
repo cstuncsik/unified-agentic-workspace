@@ -1,0 +1,45 @@
+$ErrorActionPreference = 'Stop'
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\ScheduledTasks\ScheduledTasks.psd1"
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+$name = 'io.n8n.uaw.v1.wake.' + $identity.User.Value
+$marker = 'Managed by UAW v1'
+function Get-WakeTask {
+    Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -eq $name }
+}
+$existing = Get-WakeTask
+if ($existing -and ($existing.Description -ne $marker -or $existing.Actions.Count -ne 1 -or
+                   $existing.Actions[0].Arguments -ne '--run-due')) {
+    exit 2
+}
+if (!$env:UAW_WORKER) {
+    if ($existing) {
+        Unregister-ScheduledTask -InputObject $existing -Confirm:$false
+        if (Get-WakeTask) { exit 1 }
+    }
+    exit 0
+}
+# Re-registering an unchanged job would postpone its next wake.
+if ($existing -and $existing.State -ne 'Disabled' -and
+    $existing.Actions[0].Execute -eq $env:UAW_WORKER -and
+    $existing.Principal.LogonType -eq 'Interactive' -and
+    $existing.Triggers[0].Repetition.Interval -eq 'PT1M') {
+    exit 0
+}
+$action = New-ScheduledTaskAction -Execute $env:UAW_WORKER -Argument '--run-due'
+$principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+$task = @{
+    TaskName = $name
+    TaskPath = '\'
+    Description = $marker
+    Action = $action
+    Principal = $principal
+    Trigger = $trigger
+    Settings = $settings
+}
+if ($existing) { $task.Force = $true }
+Register-ScheduledTask @task | Out-Null
+$check = Get-WakeTask
+if (!$check -or $check.State -eq 'Disabled' -or $check.Actions[0].Execute -ne $env:UAW_WORKER) { exit 1 }
+exit 0

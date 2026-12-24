@@ -61,9 +61,15 @@ impl Profile {
         Ok(profile)
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn is_isolated(&self) -> bool {
-        self.isolated
+        #[cfg(any(debug_assertions, test))]
+        {
+            self.isolated
+        }
+        #[cfg(not(any(debug_assertions, test)))]
+        {
+            false
+        }
     }
 
     pub fn database(&self) -> PathBuf {
@@ -138,14 +144,14 @@ pub struct Engine {
     pub(crate) active: crate::chat::ActiveRuns,
     pub(crate) file_permits: tokio::sync::Semaphore,
     pub(crate) agents: crate::agents::Registry,
-    _writer: DesktopWriter,
+    _writer: Option<DesktopWriter>,
+    pub(crate) scheduler_status: Mutex<crate::automation::Registration>,
 }
 
 impl Engine {
     pub fn open(mut profile: Profile) -> Result<Self, Box<dyn std::error::Error>> {
         profile.prepare()?;
-        // Only the desktop owns live runs in 0.3. A second launch must not
-        // recover the first process's in-flight requests as interrupted.
+        // The desktop owns interactive turns, file processing and drafts.
         let writer = fs::File::options()
             .read(true)
             .write(true)
@@ -155,9 +161,48 @@ impl Engine {
         writer
             .try_lock()
             .map_err(|_| "This UAW profile is already open.")?;
-        let writer = DesktopWriter(writer);
+        Self::connect(profile, Some(DesktopWriter(writer)))
+    }
+
+    pub(crate) fn worker(mut profile: Profile) -> Result<Self, Box<dyn std::error::Error>> {
+        profile.prepare()?;
+        Self::connect(profile, None)
+    }
+
+    // Only a crashed desktop can leave an interactive turn blocking a
+    // background append with no owner. Never recover live desktop imports.
+    pub(crate) fn recover_idle_desktop(&self) -> Result<(), String> {
+        let mut db = self.connection()?;
+        if !db.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE occurrence IS NULL AND status IN ('pending','streaming'))",[],|r|r.get::<_,bool>(0)).unwrap_or(false) {
+            return Ok(())
+        }
+        if let Ok(lock) = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(self.profile.root.join("desktop.lock"))
+        {
+            if lock.try_lock().is_ok() {
+                let _guard = DesktopWriter(lock);
+                crate::chat::recover(&mut db)
+                    .map_err(|_| "Could not recover interrupted chats.")?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn headless(&self) -> bool {
+        self._writer.is_none()
+    }
+
+    fn connect(
+        profile: Profile,
+        writer: Option<DesktopWriter>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut db = db::open(&profile.database())?;
-        crate::chat::recover(&mut db)?;
+        if writer.is_some() {
+            crate::chat::recover(&mut db)?;
+        }
+        crate::automation::recover(&profile, &mut db)?;
         Ok(Self {
             profile,
             db: std::sync::Arc::new(Mutex::new(db)),
@@ -166,6 +211,7 @@ impl Engine {
             file_permits: tokio::sync::Semaphore::new(2),
             agents: Default::default(),
             _writer: writer,
+            scheduler_status: Mutex::default(),
         })
     }
 

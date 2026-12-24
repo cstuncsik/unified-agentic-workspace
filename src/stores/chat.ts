@@ -1,4 +1,6 @@
 import { defineStore } from "pinia";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import * as api from "../api/chat";
 import { createChat, moveChat } from "../api/library";
@@ -298,6 +300,46 @@ export const useChatStore = defineStore("chat", () => {
       await readSnapshot(session.value);
       followActive();
     });
+  }
+
+  // A worker can append to an idle chat or create a new one while the
+  // desktop is open. Refresh only committed history. Restoring a session
+  // here would overwrite the user's in-progress draft, model or edit.
+  let workerRevision = 0;
+  async function refreshWorker() {
+    const ticket = ++workerRevision;
+    const owner = session.value;
+    const before = owner.state.chat;
+    try {
+      await refresh();
+      if (!before || live.has(before.id) || ticket !== workerRevision) return;
+      const snapshot = await api.loadChat(before.id);
+      if (
+        ticket !== workerRevision ||
+        owner !== session.value ||
+        owner.state.chat !== before ||
+        live.has(before.id)
+      )
+        return;
+      owner.state.chat = snapshot;
+      followActive();
+    } catch {
+      if (session.value === owner && ticket === workerRevision && !error.value)
+        error.value = "Couldn’t refresh background work. Reopen the chat to check its status.";
+    }
+  }
+  if (isTauri()) {
+    const subscription = listen("worker-updated", () => void refreshWorker());
+    void subscription.catch(() => {
+      error.value = "Couldn’t follow background work. Reopen UAW to refresh.";
+    });
+    onScopeDispose(
+      () =>
+        void subscription.then(
+          (off) => off(),
+          () => {},
+        ),
+    );
   }
 
   async function restore(id?: string, runId?: string) {
@@ -618,6 +660,7 @@ export const useChatStore = defineStore("chat", () => {
     efforts,
     reasoning,
     initialize,
+    refreshWorker,
     refresh,
     create,
     move,

@@ -259,7 +259,7 @@ async fn outside_permissions_stale_and_revoked_approvals_never_write() {
         .run("edit", vec![patch()], async {
             let p = t.pending().await;
             fs::write(t.root().join("external"), "edited").unwrap();
-            t.e.decide_tool(p["id"].as_str().unwrap(), true).unwrap()
+            t.e.decide_tool(p["id"].as_str().unwrap(), true).unwrap();
         })
         .await;
     assert_eq!(chat.turns.last().unwrap().status, "failed");

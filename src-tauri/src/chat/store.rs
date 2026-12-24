@@ -304,14 +304,26 @@ pub fn seal(
     usage: &Usage,
 ) -> Result<()> {
     let tx = db.transaction()?;
+    seal_in(&tx, run, status, error, text, usage)?;
+    tx.commit()
+}
+
+pub(super) fn seal_in(
+    tx: &Connection,
+    run: &str,
+    status: &str,
+    error: Option<&str>,
+    text: &str,
+    usage: &Usage,
+) -> Result<()> {
     let active = tx.execute(
         "UPDATE runs SET status=?2,activity=NULL,checkpoint='',error=?3,usage=?4
          WHERE id=?1 AND status IN ('pending','streaming')",
         params![run, status, error, json(usage)?],
     )?;
     if active == 1 {
-        super::tools::interrupt(&tx, run)?;
-        part(&tx, run, "assistant", text)?;
+        super::tools::interrupt(tx, run)?;
+        part(tx, run, "assistant", text)?;
         if status == "completed" {
             // Only the accepted manifest can request a revision. Seal it
             // with the reply so recovery never replays a proposal.
@@ -320,19 +332,19 @@ pub fn seal(
                     decode(row, "sources")
                 })?;
             if let Some((id, base)) = sources.iter().find_map(Reference::revision) {
-                artifacts::propose(&tx, run, id, base, text)?;
+                artifacts::propose(tx, run, id, base, text)?;
             }
         }
-        event(&tx, run, status)?;
+        event(tx, run, status)?;
     }
-    tx.commit()
+    Ok(())
 }
 
 /// Recovery is a local state transition. No adapter or credential access.
 pub fn recover(db: &mut Connection) -> Result<()> {
     files::recover(db)?;
     let active = db
-        .prepare("SELECT id,checkpoint,usage FROM runs WHERE status IN ('pending','streaming')")?
+        .prepare("SELECT id,checkpoint,usage FROM runs WHERE occurrence IS NULL AND status IN ('pending','streaming')")?
         .query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,

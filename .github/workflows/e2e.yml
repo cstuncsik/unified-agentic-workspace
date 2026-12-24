@@ -40,7 +40,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             build-essential curl wget file \
-            libxdo-dev libssl-dev \
+            libxdo-dev libssl-dev libasound2-dev xdotool \
             libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev \
             webkit2gtk-driver xvfb
 
@@ -59,7 +59,18 @@ jobs:
         env:
           WEBKIT_DISABLE_COMPOSITING_MODE: 1
           WEBKIT_DISABLE_DMABUF_RENDERER: 1
+          UAW_XVFB_SHORTCUTS: 1
 
       # The binary integration test can overwrite target/debug/uaw without
       # Tauri's embedded frontend. Run it after the WebDriver session.
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Check OS wake when the runner has a systemd user manager
+        working-directory: src-tauri
+        run: |
+          if ! systemctl --user show --property=Version --value >/dev/null; then
+            echo "::notice::Skipped the actual OS wake because this runner has no systemd user bus."
+            exit 0
+          fi
+          probe=automation::scheduler::tests::real_os_wake
+          cargo test --locked --lib "$probe" -- --ignored --exact --list | grep -Fx "$probe: test"
+          cargo test --locked --lib "$probe" -- --ignored --exact

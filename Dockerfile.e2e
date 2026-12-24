@@ -30,6 +30,10 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 
 WORKDIR /app
 
+# Native microphone input and isolated X11 shortcut tests.
+RUN apt-get update && apt-get install -y --no-install-recommends libasound2-dev xdotool \
+ && rm -rf /var/lib/apt/lists/*
+
 # Install JS deps first for layer caching.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile

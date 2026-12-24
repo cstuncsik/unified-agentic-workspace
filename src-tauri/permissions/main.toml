@@ -3,6 +3,17 @@
 identifier = "desktop-chat"
 description = "Conversation and workspace operations in the local main webview."
 commands.allow = [
+  "desktop_preferences",
+  "save_desktop_preferences",
+  "set_quick_chat",
+  "quit_desktop",
+  "prepare_dictation",
+  "record_dictation",
+  "end_dictation",
+  "list_automations",
+  "inspect_automation",
+  "save_automation",
+  "automation_action",
   "list_documents",
   "load_document",
   "create_document",

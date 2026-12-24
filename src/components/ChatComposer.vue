@@ -16,6 +16,7 @@ import {
   Telescope,
   Wrench,
   Shapes,
+  Mic,
 } from "@lucide/vue";
 import { enhanceAutosize } from "@relements/core/behaviors/autosize";
 
@@ -24,6 +25,7 @@ import { useConfirm } from "../composables/useConfirm";
 import FileShelf from "./FileShelf.vue";
 import RunOptionsDialog from "./tools/RunOptionsDialog.vue";
 import PromptLibrary from "./PromptLibrary.vue";
+import VoiceDialog from "./VoiceDialog.vue";
 import { useLibraryStore } from "../stores/library";
 import { useChatStore } from "../stores/chat";
 import { providerLabel } from "../stores/providers";
@@ -33,7 +35,11 @@ const library = useLibraryStore();
 const shelf = ref<InstanceType<typeof FileShelf>>();
 const promptsOpen = ref(false);
 const dragging = ref(false);
-defineEmits<{ providers: []; tools: [] }>();
+defineEmits<{ providers: []; tools: []; voice: [] }>();
+const voiceOpen = ref(false);
+watch([() => chat.current?.id, () => chat.editing?.runId], () => {
+  voiceOpen.value = false;
+});
 const toolsOpen = ref(false);
 const { confirm } = useConfirm();
 const hasTools = computed(() => {
@@ -307,6 +313,16 @@ defineExpose({ focus, transfer: (event: DragEvent) => shelf.value?.transfer(even
           <Wrench :size="17" />
         </button>
         <button
+          class="re-button icon"
+          data-variant="ghost"
+          aria-label="Voice input"
+          title="Voice input"
+          :disabled="chat.busy && !chat.active"
+          @click="voiceOpen = true"
+        >
+          <Mic :size="17" />
+        </button>
+        <button
           v-if="!chat.models.length"
           class="re-button connect"
           data-variant="ghost"
@@ -379,6 +395,18 @@ defineExpose({ focus, transfer: (event: DragEvent) => shelf.value?.transfer(even
       @settings="
         toolsOpen = false;
         $emit('tools');
+      "
+    />
+    <VoiceDialog
+      v-if="voiceOpen"
+      @use="usePrompt"
+      @settings="
+        voiceOpen = false;
+        $emit('voice');
+      "
+      @close="
+        voiceOpen = false;
+        focus();
       "
     />
     <PromptLibrary

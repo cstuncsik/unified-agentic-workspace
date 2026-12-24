@@ -1,14 +1,16 @@
 use super::{sql, Catalog, Share, STALE};
+use crate::chat::scheduled;
 use crate::chat::{
     context::Attachment, receive, store, Chat, Destination, Engine, Progress, Request, Transport,
     Update, Usage, DATABASE,
 };
 use crate::{
     accounts::{self, Account},
-    providers::{Message, Round, Tools},
+    providers::{Call, Message, Round, Tools},
 };
 use futures_util::future::join_all;
 use rusqlite::params;
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tokio::sync::watch;
 
@@ -25,6 +27,15 @@ pub(crate) struct Execution<'a, T> {
     pub share: Option<Share>,
     pub cancel: watch::Receiver<bool>,
     pub signal: watch::Sender<bool>,
+}
+
+// Only public, validated wire data. Never retain the credential, hidden
+// reasoning or opaque provider state. Completed pairs are never invoked again.
+#[derive(Serialize, Deserialize)]
+struct Continuation {
+    rounds: Vec<Round>,
+    current: Round,
+    pending: Vec<Call>,
 }
 
 #[derive(Default)]
@@ -65,6 +76,9 @@ impl<T: Transport> Execution<'_, T> {
             return Err("Stopped.".into());
         }
         let db = self.engine.connection()?;
+        if self.engine.headless() {
+            scheduled::check(&db, &self.run)?;
+        }
         if let Some(tools) = &self.catalog {
             tools.check(&db, &self.chat)?;
         }
@@ -107,6 +121,11 @@ impl<T: Transport> Execution<'_, T> {
         if let Some(task) = timer {
             task.abort()
         }
+        if self.engine.headless()
+            && result.as_ref().err().map(String::as_str) == Some(scheduled::PAUSED)
+        {
+            return Err(scheduled::PAUSED.into());
+        }
         let (status, error) = if self.share.as_ref().is_some_and(|s| !s.live()) {
             ("failed", Some("The time limit was reached.".into()))
         } else if *self.cancel.borrow() {
@@ -128,6 +147,37 @@ impl<T: Transport> Execution<'_, T> {
         self.engine.load_chat(&self.chat)
     }
 
+    // Scheduled batches have one durable approval cursor. A worker may exit
+    // at any cursor. A crash elsewhere is uncertain and never auto-resumed.
+    async fn complete_batch(&self, mut state: Continuation) -> Result<Vec<Round>, String> {
+        while let Some(call) = state.pending.first().cloned() {
+            let pair = match self.invoke(call).await {
+                Err(e) if e == scheduled::PAUSED => {
+                    if self.engine.connection()?.execute("UPDATE occurrences SET continuation=?2 WHERE id=?1 AND status='running'",
+                      params![self.run,store::json(&state).map_err(sql)?]).map_err(sql)?!=1{return Err(STALE.into())}
+                    return Err(e);
+                }
+                other => other?,
+            };
+            state.pending.remove(0);
+            state.current.pairs.push(pair);
+        }
+        state.rounds.push(state.current);
+        Ok(state.rounds)
+    }
+
+    fn continuation(&self, output: &mut Output) -> Result<Option<Continuation>, String> {
+        let db = self.engine.connection()?;
+        let (raw,text,usage):(Option<String>,String,String)=db.query_row("SELECT o.continuation,r.checkpoint,r.usage FROM runs r JOIN occurrences o ON r.occurrence=o.id WHERE r.id=?1",
+            [&self.run],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql)?;
+        if let Some(raw) = raw {
+            output.text = text;
+            output.usage = Some(crate::automation::decode(&usage)?);
+            return Ok(Some(crate::automation::decode(&raw)?));
+        }
+        Ok(None)
+    }
+
     async fn generate(
         &self,
         update: &mut (dyn FnMut(Update) + Send),
@@ -137,6 +187,13 @@ impl<T: Transport> Execution<'_, T> {
             share.attach(self.engine, &self.run)?
         }
         let mut rounds = vec![];
+        let scheduled =
+            self.engine.headless() && self.share.as_ref().is_some_and(|s| s.depth() == 0);
+        if scheduled {
+            if let Some(state) = self.continuation(output)? {
+                rounds = self.complete_batch(state).await?;
+            }
+        }
         loop {
             let tools = Tools {
                 definitions: self
@@ -266,6 +323,35 @@ impl<T: Transport> Execution<'_, T> {
                 .any(|(i, c)| p.calls[..i].contains(c))
             {
                 return Err("Duplicate tool request. No action was taken.".into());
+            }
+            if scheduled {
+                if p.calls.iter().any(|c| {
+                    c.arguments.to_string().len() > 16384
+                        || !super::safe_args(&c.arguments)
+                        || !super::safe(&c.name)
+                        || key
+                            .as_deref()
+                            .is_some_and(|k| crate::strict_json::echoes(&c.arguments, k))
+                }) {
+                    return Err("Tool batch withheld. Remove sensitive arguments.".into());
+                }
+                let catalog = self.catalog.as_ref().ok_or(super::DENIED)?;
+                self.engine.check_call_secrets(
+                    catalog.project.as_deref(),
+                    catalog.options.search_id.as_deref(),
+                    &p.calls,
+                )?;
+                rounds = self
+                    .complete_batch(Continuation {
+                        rounds,
+                        current: Round {
+                            text: p.text,
+                            pairs: vec![],
+                        },
+                        pending: p.calls,
+                    })
+                    .await?;
+                continue;
             }
             let results = join_all(p.calls.into_iter().map(|call| self.invoke(call))).await;
             let pairs = results.into_iter().collect::<Result<Vec<_>, String>>()?;

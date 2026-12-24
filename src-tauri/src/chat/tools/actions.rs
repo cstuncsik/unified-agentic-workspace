@@ -6,7 +6,7 @@ use crate::{
     mcp,
     util::new_id,
 };
-use rusqlite::{params, Connection, Result as SqlResult};
+use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -85,11 +85,14 @@ pub(in crate::chat) fn interrupt(db: &Connection, run: &str) -> SqlResult<()> {
 }
 
 impl Engine {
-    pub(crate) fn decide_tool(&self, id: &str, approve: bool) -> Result<(), String> {
+    pub(crate) fn decide_tool(&self, id: &str, approve: bool) -> Result<bool, String> {
         // An opaque, single-use handle binds the UI decision to the immutable
         // proposal in SQLite. No arguments are accepted from the decision form.
-        let db = self.connection()?;
-        let n = db.execute(
+        let mut db = self.connection()?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        let n = tx.execute(
             "UPDATE actions SET decision=?2 WHERE id=?1 AND decision IS NULL AND status='approval'
             AND (?2='deny' OR (json_extract(proposal,'$.canApprove')=1 AND
               json_extract(proposal,'$.policy')=(SELECT policy FROM local_profile)))",
@@ -98,14 +101,28 @@ impl Engine {
         if n != 1 {
             return Err("This action cannot be approved or was already decided.".into());
         }
-        Ok(())
+        let resume = tx
+            .execute(
+                "UPDATE occurrences SET status='waiting' WHERE status='approval'
+            AND id=(SELECT occurrence FROM schedule_approvals WHERE id=?1)",
+                [id],
+            )
+            .map_err(sql)?
+            == 1;
+        tx.commit().map_err(sql)?;
+        Ok(resume)
     }
 }
 
 impl<T: Transport> Execution<'_, T> {
     pub(super) fn proposal(&self, call: &Call) -> Result<Proposal, String> {
+        let pending = if self.engine.headless() {
+            self.engine.connection()?.query_row("SELECT id FROM actions WHERE run_id=?1 AND status='approval' AND decision IN ('approve','deny')",[&self.run],|r|r.get::<_,String>(0)).optional().map_err(sql)?
+        } else {
+            None
+        };
         Ok(Proposal {
-            id: new_id(),
+            id: pending.unwrap_or_else(new_id),
             name: call.name.clone(),
             label: if call.name == "web_search" {
                 "Web search".into()
@@ -119,8 +136,11 @@ impl<T: Transport> Execution<'_, T> {
             policy: self.catalog.as_ref().ok_or(DENIED)?.policy,
         })
     }
-    pub(super) async fn permit(&self, p: &Proposal, auto: bool) -> Result<bool, String> {
+    pub(super) async fn permit(&self, p: &mut Proposal, auto: bool) -> Result<bool, String> {
         self.check()?;
+        if self.engine.headless() {
+            return self.scheduled_permit(p, auto);
+        }
         {
             let mut db = self.engine.connection()?;
             let tx = db.transaction().map_err(sql)?;
@@ -173,6 +193,9 @@ impl<T: Transport> Execution<'_, T> {
         tx: &rusqlite::Transaction<'_>,
         p: &Proposal,
     ) -> Result<(), String> {
+        if self.engine.headless() {
+            crate::chat::scheduled::check(tx, &self.run)?
+        }
         self.catalog.as_ref().ok_or(DENIED)?.check(tx, &self.chat)?;
         if *self.cancel.borrow() || self.share.as_ref().is_none_or(|s| !s.live()) {
             return Err("Stopped.".into());
@@ -219,7 +242,7 @@ impl<T: Transport> Execution<'_, T> {
     pub(super) async fn blocked(&self, call: &Call, reason: &str) -> Result<String, String> {
         let mut p = self.proposal(call)?;
         p.scope = reason.into();
-        self.permit(&p, false).await?;
+        self.permit(&mut p, false).await?;
         Ok("Denied. This action is not allowed.".into())
     }
 
@@ -296,7 +319,7 @@ impl<T: Transport> Execution<'_, T> {
         {
             return Err("The proposed arguments contain an integration credential.".into());
         }
-        if !self.permit(&p, auto).await? {
+        if !self.permit(&mut p, auto).await? {
             return Ok("Denied.".into());
         }
         self.activity("waiting")?;
