@@ -1,0 +1,22 @@
+docs/v1/PACKAGING_1_0.md
+  h_185149a9116e02 41-42
+docs/v1/VERIFICATION_1_0.md
+  h_185149a9116e02 29
+src-tauri/src/automation/scheduler.rs
+  h_185149a9116e02 89-94
+src-tauri/src/automation/scheduler/task.ps1
+  h_185149a9116e02 2,5-7,9-10,12-14,16-18,20-27,29-40,44-46,51-53,55-72
+src-tauri/src/automation/scheduler/windows.rs
+  h_185149a9116e02 25,41,47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6663545672af9f98a669cab5b6ae0c7e9abafb3d",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
