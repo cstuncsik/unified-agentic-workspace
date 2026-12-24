@@ -18,7 +18,7 @@ import {
 } from "./manifest.mjs";
 import { macTarget, probe, rehearsal, targetDir, tauri, withTestKey } from "./rehearsal.mjs";
 import { prepareDeb } from "./debian.mjs";
-import { rustNotices } from "./rust-notices.mjs";
+import { withRustNotices } from "./rust-notices.mjs";
 
 const platform = process.platform;
 const mac = platform === "darwin";
@@ -59,14 +59,12 @@ function previousSource(root) {
   }
 }
 
-function build(cwd, release, signing) {
-  const out = path.join(rehearsal, release);
-  fs.mkdirSync(out);
+function bundle(cwd, release, signing, notices) {
   const overlay = {
     build: { beforeBuildCommand: null },
     bundle: {
       createUpdaterArtifacts: true,
-      resources: { ...config.bundle.resources, ...rustNotices() },
+      resources: { ...config.bundle.resources, ...notices },
       ...(mac
         ? {
             macOS: {
@@ -94,6 +92,12 @@ function build(cwd, release, signing) {
     "inherit",
     cwd,
   );
+}
+
+function build(cwd, release, signing) {
+  const out = path.join(rehearsal, release);
+  fs.mkdirSync(out);
+  withRustNotices(cwd, (notices) => bundle(cwd, release, signing, notices));
   for (const [name, labels] of assets(release)[platform]) {
     const directory = name.endsWith(".tar.gz")
       ? "macos"

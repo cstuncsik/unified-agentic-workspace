@@ -16,6 +16,7 @@ import {
 import { populate, snapshot } from "./fixtures.mjs";
 import { probe as releaseProbe, withTestKey } from "./rehearsal.mjs";
 import { debianVersion } from "./debian.mjs";
+import { rustNotices, withRustNotices } from "./rust-notices.mjs";
 
 const probe = fs.existsSync(releaseProbe)
   ? releaseProbe
@@ -38,6 +39,35 @@ test("release rehearsal is read-only, pinned and detached from tags, secrets and
   assert.match(workflow, /cache-targets: false/);
   assert.match(workflow, /cache-bin: false/);
   checkProject();
+});
+
+test("Rust notices use local portable paths and clean up on both success and failure", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "uaw-notice-test-"));
+  const source = path.join(root, "src-tauri");
+  fs.mkdirSync(source);
+  try {
+    const originals = Object.entries(rustNotices());
+    withRustNotices(root, (resources) => {
+      assert.equal(Object.keys(resources).length, originals.length);
+      for (const [original, target] of originals) {
+        const [relative] = Object.keys(resources).filter((key) => resources[key] === target);
+        assert.match(relative, /^rust-notices-\w+\/rust\//);
+        assert.doesNotMatch(relative, /[:\\]|\.\./);
+        assert.deepEqual(fs.readFileSync(path.join(source, relative)), fs.readFileSync(original));
+      }
+    });
+    assert.deepEqual(fs.readdirSync(source), []);
+    assert.throws(
+      () =>
+        withRustNotices(root, () => {
+          throw new Error("bundle failed");
+        }),
+      /bundle failed/,
+    );
+    assert.deepEqual(fs.readdirSync(source), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("reject unsupported channels and order Debian previews before stable", () => {

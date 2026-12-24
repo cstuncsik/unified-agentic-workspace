@@ -21,3 +21,21 @@ export function rustNotices() {
     }),
   );
 }
+
+// Tauri can drop a Windows drive prefix when resolving absolute resource
+// sources. Give each synchronous bundle its own local, relative mapping.
+export function withRustNotices(cwd, bundle) {
+  const staged = fs.mkdtempSync(path.join(cwd, "src-tauri", "rust-notices-"));
+  try {
+    const resources = {};
+    for (const [source, destination] of Object.entries(rustNotices())) {
+      const local = path.join(staged, destination);
+      fs.mkdirSync(path.dirname(local), { recursive: true });
+      fs.copyFileSync(source, local, fs.constants.COPYFILE_EXCL);
+      resources[path.posix.join(path.basename(staged), destination)] = destination;
+    }
+    return bundle(resources);
+  } finally {
+    fs.rmSync(staged, { recursive: true, force: true, maxRetries: 4 });
+  }
+}

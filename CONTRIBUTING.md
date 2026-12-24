@@ -42,6 +42,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --lib --tests -- -D warnings
 cargo build --locked --manifest-path src-tauri/Cargo.toml --example release_probe
 cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+rustup component add rust-docs
 node scripts/notices.mjs --check
 node --test scripts/notices.test.mjs scripts/release/manifest.test.mjs scripts/release/linux-home.test.mjs scripts/prune-sidecar-vendor.test.mjs
 git diff --check origin/main

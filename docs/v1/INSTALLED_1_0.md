@@ -2,6 +2,17 @@
 
 [Release evidence](VERIFICATION_1_0.md) · [Product journeys](PRD.md#what-should-feel-effortless) · [Scheduler recovery](SCHEDULER_0_9.md#moving-and-removing-the-app)
 
+## Installed results on Ubuntu 24.04.5 x64
+
+**Passed** on the [hosted runner at 97e8d9e](https://github.com/cstuncsik/unified-agentic-workspace/actions/runs/51654963590/job/159669954261). This used WebKitGTK and WebDriver 2.52.6-0ubuntu0.24.04.2, Wry 0.55.1, tauri-driver 2.0.6, systemd 255.4-1ubuntu8.19, Rust 1.101.0, Node 22.23.5, pnpm 11.3.0 and Tauri CLI 2.11.2.
+
+- Inspected the x64 AppImage and ran its headless command using extract-and-run. See [remaining attribution checks](LICENSES_1_0.md). FUSE and an installed AppImage desktop remain unverified.
+- Installed both x64 Debian previews in sequence. Observed one request and one result on a recurring wake after GUI termination. A duplicate invocation had no effect. Checked a path change, rejection of a damaged updater, recovery, upgrade, stale-copy refusal, disable, re-enable, uninstall and retained data.
+- Reinstalled 1.0.0~rc.1 and ran all four journeys. The seven WebDriver specs passed 31 cases in 113 seconds. A separate user-timer run passed the selected-source briefing after actual Quit in nine seconds. The scheduler and profile guards passed. The last step removed the Debian package.
+- A single 500-chat plus 200-turn sample took 1,412 ms to restart, 398 ms to search and 707 ms to open. Light and dark profile text measured 5.86∶1 and 7.36∶1. AT-SPI was unavailable on this runner. See the [separate Orca run](ACCESSIBILITY_1_0.md).
+
+The private build's SHA-256 digests were `5125deef33648069687ccff7880fdbff998539d1c91f27b5501e4c1f7f19b3fc` for Debian and `c2cb6f156601a3d4bff29d6e02ebde983d128c3f279cd39c547436ff58ca1595` for AppImage. Each rehearsal generates a new key. These values identify that run only.
+
 ## Installed results on Debian 12 arm64
 
 **Passed** on December 24, 2026. All 31 cases ran across seven specs with zero skips. The first run took 100 seconds. The repeat after the lock and accessibility fixes took 121 seconds. The installed package version was `1.0.0~rc.1` and Settings showed `1.0.0-rc.1`, Preview and checks off. The executable, license and notices matched the bundle and source files byte for byte. After testing, scheduler removal returned success, dpkg removed the package and `/usr/bin/uaw` was absent. This is extra arm64 evidence. The Linux release target is x86-64.

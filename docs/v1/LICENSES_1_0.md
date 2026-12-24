@@ -52,3 +52,15 @@ The [supplemental files](../../scripts/notice-sources/) preserve terms absent fr
 node scripts/appimage-notices.mjs squashfs-root
 find squashfs-root -type l -o -type f
 ```
+
+### AppImage origin review
+
+The [Ubuntu 24.04.5 x64 rehearsal](https://github.com/cstuncsik/unified-agentic-workspace/actions/runs/51654963590/job/159669954261) found 165 regular ELF files inside the image. **164 still require origin review.** The job records one JSON object per file. Its successful exit confirms that inspection ran.
+
+| Count | Evidence | Next check |
+| ---: | --- | --- |
+| 1 | `libgiognutls.so` matched `glib-networking:amd64` version `2.80.0-1build1` by SHA-256. | Retain its copyright file, license texts and applicable source. |
+| 162 | Each had exactly one same-name candidate with a different SHA-256. These include 17 GTK, 14 GdkPixbuf and 5 WebKitGTK files. | Record the actual input path and hash before bundling. Replay the recorded packaging steps, including any RPATH or stripping changes, on a copy of that input with the same tool versions. Compare the entire output by SHA-256. Keep differences open even if the ELF build ID matches. |
+| 2 | `AppRun.wrapped` and `usr/bin/uaw` had no same-name package candidate. | Trace the launcher to its bundler input and terms. Reconcile UAW with the release build and transformations. |
+
+Across the 163 named matches, the log identifies 110 candidate binary packages from 83 source packages. Every candidate had a copyright file. Archive the verified files and sources by exact version on the final builder before it is discarded. The outer AppImage runtime and non-ELF content are outside these counts.
