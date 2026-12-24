@@ -5,6 +5,14 @@ pub(super) const LABEL: &str = "Windows Task Scheduler";
 pub(super) const HELP: &str = "Task Scheduler unavailable. Check your signed-in account’s task permissions and reopen UAW. Run now is still available.";
 
 pub(super) fn configure(worker: Option<&str>) -> Result<(), String> {
+    installed(worker, None)
+}
+
+pub(super) fn remove_installed(path: &str) -> Result<(), String> {
+    installed(None, Some(path))
+}
+
+fn installed(worker: Option<&str>, uninstall: Option<&str>) -> Result<(), String> {
     let root = std::env::var_os("SystemRoot").ok_or(HELP)?;
     let shell =
         std::path::PathBuf::from(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
@@ -25,6 +33,7 @@ pub(super) fn configure(worker: Option<&str>) -> Result<(), String> {
         }
     }
     // Never interpolate the install path into the script or command line.
+    cmd.env("UAW_UNINSTALL", uninstall.unwrap_or_default());
     cmd.env("UAW_WORKER", worker.unwrap_or_default()).args([
         "-NoProfile",
         "-NonInteractive",

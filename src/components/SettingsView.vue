@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from "vue";
 import GithubSettings from "./github/GithubSettings.vue";
-import { GitPullRequest, Cable, SlidersHorizontal, Wrench, X, Mic } from "@lucide/vue";
+import UpdateSettings from "./UpdateSettings.vue";
+import { useUpdater } from "../composables/useUpdater";
+import { RefreshCw, GitPullRequest, Cable, SlidersHorizontal, Wrench, X, Mic } from "@lucide/vue";
 import DesktopSettings from "./DesktopSettings.vue";
 import { useAppConfigStore } from "../stores/appConfig";
 import { useConfirm } from "../composables/useConfirm";
@@ -10,10 +12,24 @@ import ThemeToggle from "./ThemeToggle.vue";
 import ProvidersView from "./ProvidersView.vue";
 
 const ToolsView = defineAsyncComponent(() => import("./tools/ToolsView.vue"));
-type Section = "general" | "providers" | "tools" | "github" | "desktop";
-const props = defineProps<{ providers?: boolean; tools?: boolean; voice?: boolean }>();
+type Section = "general" | "providers" | "tools" | "github" | "desktop" | "updates";
+const props = defineProps<{
+  providers?: boolean;
+  tools?: boolean;
+  voice?: boolean;
+  updates?: boolean;
+}>();
+const updater = useUpdater();
 const section = ref<Section>(
-  props.voice ? "desktop" : props.tools ? "tools" : props.providers ? "providers" : "general",
+  props.updates
+    ? "updates"
+    : props.voice
+      ? "desktop"
+      : props.tools
+        ? "tools"
+        : props.providers
+          ? "providers"
+          : "general",
 );
 const desktopView = ref<InstanceType<typeof DesktopSettings>>();
 const toolsView = ref<InstanceType<typeof ToolsView>>();
@@ -61,7 +77,7 @@ onMounted(async () => {
 });
 
 async function switchTo(next: Section) {
-  if (section.value === next) return;
+  if (updater.installing || section.value === next) return;
   if (desktopView.value && !(await desktopView.value.canLeave())) return;
   if (providersView.value && !(await providersView.value.canLeave())) return;
   if (toolsView.value && !(await toolsView.value.canLeave())) return;
@@ -69,7 +85,7 @@ async function switchTo(next: Section) {
 }
 
 async function close() {
-  if (submitting.value) return;
+  if (updater.installing || submitting.value) return;
   if (desktopView.value && !(await desktopView.value.canLeave())) return;
   if (toolsView.value && !(await toolsView.value.canLeave())) return;
   if (providersView.value && !(await providersView.value.canLeave())) return;
@@ -127,12 +143,13 @@ async function save() {
         class="re-button icon"
         data-variant="ghost"
         aria-label="Close settings"
+        :disabled="updater.installing"
         @click="close"
       >
         <X :size="18" />
       </button>
     </header>
-    <nav aria-label="Settings sections">
+    <nav aria-label="Settings sections" :inert="updater.installing || undefined">
       <button
         class="re-button"
         data-variant="ghost"
@@ -177,8 +194,20 @@ async function save() {
       >
         <Mic :size="16" /> Voice &amp; shortcuts
       </button>
+      <button
+        class="re-button"
+        data-variant="ghost"
+        :aria-pressed="section === 'updates'"
+        data-testid="updates-tab"
+        @click="switchTo('updates')"
+      >
+        <RefreshCw :size="16" /> Updates
+      </button>
     </nav>
-    <div v-if="section === 'desktop'" class="re-dialog__body">
+    <div v-if="section === 'updates'" class="re-dialog__body">
+      <UpdateSettings :unsaved="dirty || submitting" />
+    </div>
+    <div v-else-if="section === 'desktop'" class="re-dialog__body">
       <DesktopSettings ref="desktopView" @providers="switchTo('providers')" />
     </div>
     <div v-else-if="section === 'github'" class="re-dialog__body"><GithubSettings /></div>
@@ -267,7 +296,7 @@ async function save() {
 
 <style scoped>
 .re-dialog {
-  width: min(92vw, 640px);
+  width: min(92vw, 736px);
   max-block-size: 92vh;
   margin: auto;
   border-radius: 18px;

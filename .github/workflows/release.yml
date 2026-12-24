@@ -1,181 +1,105 @@
-# This workflow builds + publishes SHIPPED binaries, so its actions are pinned to commit SHAs
-# (a mutable tag = malware in the installer). The CI gates (e2e/keystore/sdk-sidecar) stay on
-# @vN tags — only this workflow ships artifacts. See docs/superpowers/specs/2026-06-28-packaging-release-ci-design.md.
-name: release
+# This workflow can only rehearse. No tag trigger, publishing token, signing
+# secrets, environment, OIDC, artifact upload or channel writes.
+name: release rehearsal
 
 on:
-  push:
-    tags: ["v*"]
   pull_request:
     paths:
       - ".github/workflows/release.yml"
-      - "scripts/prune-sidecar-vendor.mjs"
-      - "scripts/prune-sidecar-vendor.test.mjs"
-      - "src-tauri/tauri.conf.json"
-      - "sidecar/claude-agent-sdk/**"
+      - "scripts/**"
+      - "src-tauri/**"
+      - "src/**"
+      - "public/**"
+      - "e2e/**"
+      - "wdio.conf.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "vite.config.ts"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.txt"
+      - "docs/v1/RELEASE_NOTES_1_0.md"
+  workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: rehearsal-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test-prune:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
-        with:
-          node-version: 22
-      - name: Lint + unit-test the prune script (no deps)
-        run: |
-          node --check scripts/prune-sidecar-vendor.mjs
-          node --test scripts/prune-sidecar-vendor.test.mjs
-
-  create-release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: test-prune
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      release_id: ${{ steps.create.outputs.release_id }}
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-      - name: Assert the tag matches the bundle version
-        run: |
-          conf="v$(jq -r .version src-tauri/tauri.conf.json)"
-          cargo_v="v$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d'"' -f2)"
-          test "$conf" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != tauri.conf version $conf"; exit 1; }
-          test "$cargo_v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != Cargo.toml version $cargo_v"; exit 1; }
-      - name: Write the release body
-        run: |
-          cat > body.md <<'EOF'
-          UAW desktop app — unsigned release.
-
-          ### Install (unsigned)
-          - **macOS**: right-click the app -> Open the first time, or run `xattr -dr com.apple.quarantine /Applications/UAW.app`.
-          - **Windows**: SmartScreen warns -> "More info" -> "Run anyway".
-          - **Linux**: `chmod +x` the AppImage, or install the `.deb`.
-
-          ### Verify
-          - `checksums.txt` (SHA-256) detects download corruption — not tampering (a compromised release could regenerate it).
-          - Build provenance: `gh attestation verify <file> --repo ${{ github.repository }}`.
-          EOF
-      - name: Create the draft release and emit its id
-        id: create
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Idempotent on re-run: reuse an existing draft rather than failing on "already exists".
-          gh release create "$GITHUB_REF_NAME" --draft --title "UAW $GITHUB_REF_NAME" --notes-file body.md \
-            || echo "a release for $GITHUB_REF_NAME already exists — reusing it"
-          # Resolve the NUMERIC id (tauri-action's releaseId) via `gh release view` — its richer
-          # draft lookup is lag-resistant, unlike the REST list endpoint which a just-created
-          # draft can briefly miss. Retry to ride out any residual replication lag.
-          id=""
-          for _ in $(seq 1 10); do
-            id=$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId 2>/dev/null || true)
-            [ -n "$id" ] && [ "$id" != "null" ] && break
-            sleep 2
-          done
-          { [ -n "$id" ] && [ "$id" != "null" ]; } || { echo "could not resolve release id"; exit 1; }
-          echo "release_id=$id" >> "$GITHUB_OUTPUT"
-
-  build:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: create-release
-    permissions:
-      contents: write
+  package:
+    name: Install and verify ${{ matrix.target }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
             target: mac-universal
-            args: --target universal-apple-darwin --bundles app,dmg
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             target: linux-x64
-            args: --bundles appimage,deb
-            rust-targets: ""
+            rust-targets: x86_64-unknown-linux-gnu
           - os: windows-latest
             target: win-x64
-            args: --bundles nsis
-            rust-targets: ""
+            rust-targets: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master (stable)
+      - uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # stable
         with:
           toolchain: stable
           targets: ${{ matrix.rust-targets }}
       - uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           workspaces: src-tauri -> target
-      - if: matrix.os == 'ubuntu-22.04'
-        name: Install Linux bundle deps
-        # keep in sync with .github/workflows/e2e.yml (webkit/gtk/appindicator base set)
+          shared-key: rehearsal-${{ matrix.target }}
+      - name: Record toolchain
+        run: |
+          rustc -vV
+          node --version
+          pnpm --version
+          pnpm tauri --version
+      - name: Install Linux build and WebDriver dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libasound2-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          releaseId: ${{ needs.create-release.outputs.release_id }}
-          args: ${{ matrix.args }}
-
-  finalize:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - name: Download the release installers
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            libxdo-dev libssl-dev libasound2-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev \
+            libfuse2t64 xauth xdotool webkit2gtk-driver xvfb
+      - name: Check inventory and historical vendor fixture
+        if: runner.os == 'Linux'
         run: |
-          mkdir -p dist-assets
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist-assets --clobber
-          rm -f dist-assets/checksums.txt # a prior run's checksums must not be re-attested/re-hashed
-      - name: Inject auto-generated release notes into latest.json (updater "What's new")
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          node scripts/notices.mjs --check
+          node --test scripts/prune-sidecar-vendor.test.mjs scripts/notices.test.mjs
+      - name: Build both preview packages and verify disposable signatures
+        run: node scripts/release/build.mjs
+      - name: Validate full-feed fixtures and release boundaries
+        run: node --test scripts/release/manifest.test.mjs
+      - name: Install, preserve both profiles, wake, upgrade and remove
+        if: runner.os != 'Linux'
+        run: node --import tsx scripts/release/installed.mjs
+      - name: Inspect AppImage, install Debian, preserve both profiles, wake, upgrade and remove
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node --import tsx scripts/release/installed.mjs
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WEBKIT_DISABLE_COMPOSITING_MODE: 1
+          WEBKIT_DISABLE_DMABUF_RENDERER: 1
+      - name: Exercise installed desktop journeys under WebKitGTK
+        if: runner.os == 'Linux'
         run: |
-          # The updater surfaces latest.json's `notes` as Update.body in-app. Fill it from
-          # GitHub's generated notes (merged PRs since the previous tag). Safe to edit here —
-          # minisign signatures cover the artifact bytes, not this manifest — and it runs
-          # before the attestation + checksums so both cover the notes-filled file that ships.
-          # Foundation builds intentionally have no updater feed.
-          test -f dist-assets/latest.json || exit 0
-          notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$GITHUB_REF_NAME" --jq .body)
-          jq --arg n "$notes" '.notes = $n' dist-assets/latest.json > dist-assets/latest.json.tmp
-          mv dist-assets/latest.json.tmp dist-assets/latest.json
-          gh release upload "$GITHUB_REF_NAME" dist-assets/latest.json --repo "$GITHUB_REPOSITORY" --clobber
-      # A re-run appends a second, harmless attestation (they're append-only); `gh attestation
-      # verify` matches any valid one. Only the checksums asset upload is clobber-idempotent.
-      - uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
-        with:
-          subject-path: "dist-assets/*"
-      - name: Generate + upload SHA-256 checksums
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          (cd dist-assets && shasum -a 256 * > checksums.txt)
-          gh release upload "$GITHUB_REF_NAME" dist-assets/checksums.txt --repo "$GITHUB_REPOSITORY" --clobber
+          cargo install tauri-driver --version 2.0.6 --locked
+          sudo dpkg -i "$RUNNER_TEMP/rehearsal/$(node -p 'require("./package.json").version')"/*.deb
+          trap 'sudo dpkg --remove uaw' EXIT
+          bash scripts/installed-linux.sh

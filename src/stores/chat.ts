@@ -632,7 +632,14 @@ export const useChatStore = defineStore("chat", () => {
     }
   }
 
+  async function prepareRestart() {
+    if (busy.value || live.size || edits.size || editing.value || artifact.value)
+      throw "Finish active replies, message edits and artifact attachments before restarting.";
+    await session.value.flush();
+  }
+
   return {
+    prepareRestart,
     recents,
     byId,
     path,

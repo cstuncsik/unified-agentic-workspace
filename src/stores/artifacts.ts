@@ -194,5 +194,27 @@ export const useArtifactsStore = defineStore("artifacts", () => {
       await open(() => api.create(chatId, title, format, current.runId));
   }
 
-  return { page, list, links, loading, error, browse, start, select, create, close };
+  async function prepareRestart() {
+    if (loading.value || page.value?.view === "create")
+      throw "Finish creating or opening the artifact before restarting.";
+    const editors = new Set(Array.from(pending.values(), (entry) => entry.editor));
+    if (page.value?.view === "editor") editors.add(page.value.editor);
+    for (const editor of editors)
+      if (!(await editor.flush()))
+        throw "Couldn’t save an artifact draft. Check your storage before restarting.";
+  }
+
+  return {
+    prepareRestart,
+    page,
+    list,
+    links,
+    loading,
+    error,
+    browse,
+    start,
+    select,
+    create,
+    close,
+  };
 });

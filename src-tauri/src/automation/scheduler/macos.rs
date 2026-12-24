@@ -35,10 +35,23 @@ pub(super) fn launch(args: &[&str]) -> Result<std::process::Output, String> {
 }
 
 pub(super) fn configure(worker: Option<&str>) -> Result<(), String> {
+    installed(worker, None)
+}
+
+pub(super) fn remove_installed(path: &str) -> Result<(), String> {
+    installed(None, Some(path))
+}
+
+fn installed(worker: Option<&str>, uninstall: Option<&str>) -> Result<(), String> {
     let file = dirs::home_dir()
         .ok_or(HELP)?
         .join("Library/LaunchAgents")
         .join(format!("{NAME}.plist"));
+    if let (Some(path), Some(old)) = (uninstall, registration::existing(&file, HEADER)?) {
+        if old != plist(NAME, path) {
+            return Err(CONFLICT.into());
+        }
+    }
     reconcile(NAME, &file, worker.map(|path| plist(NAME, path)))
 }
 

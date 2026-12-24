@@ -148,6 +148,14 @@ pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         if window.label() != "main" {
             return;
         }
+        if window
+            .state::<crate::updates::Updates>()
+            .installing
+            .load(Ordering::Acquire)
+        {
+            api.prevent_close();
+            return;
+        }
         window.state::<Microphone>().cancel();
         if window.state::<Desktop>().active.load(Ordering::Acquire) != 0 {
             // Keep a taskbar/Dock affordance even if the keyboard becomes

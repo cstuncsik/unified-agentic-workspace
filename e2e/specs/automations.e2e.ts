@@ -116,7 +116,12 @@ function due(age: number, name = title) {
 function worker() {
   const home = profile();
   return execFile(exe, ["--run-due"], {
-    env: { HOME: home, UAW_TEST_DATA_DIR: home, XDG_DATA_HOME: home, PATH: process.env.PATH },
+    env: {
+      HOME: home,
+      UAW_TEST_DATA_DIR: home,
+      XDG_DATA_HOME: path.dirname(home),
+      PATH: process.env.PATH,
+    },
     cwd: home,
     timeout: 60000,
   });
@@ -405,6 +410,19 @@ describe("Background automations", function () {
     await next();
     await $('[aria-label^="Include This chat · Route.txt"]').click();
     await save();
+    const timed = process.env.UAW_INSTALLED === "systemd";
+    const job = "io.n8n.uaw.v1.wake";
+    if (timed) {
+      // No explicit worker invocation or timer start is permitted here.
+      const registration = execFileSync("systemctl", ["--user", "cat", job + ".service"], {
+        encoding: "utf8",
+      });
+      expect(registration).toContain("/usr/bin/uaw");
+      expect(registration).toContain("--run-due");
+      execFileSync("systemctl", ["--user", "is-active", "--quiet", job + ".timer"]);
+    } else if (process.env.UAW_INSTALLED) {
+      await expect(test("automations")).toHaveText(expect.stringContaining("systemctl --user"));
+    }
     await click("Close automations");
     const queries = fixture.queries.length;
     const before = fixture.requests.length;
@@ -412,7 +430,26 @@ describe("Background automations", function () {
     // Check that the desktop has released the exclusive profile lock.
     execFileSync("flock", ["-w", "5", path.join(profile(), "v1", "desktop.lock"), "true"]);
     due(60, name);
-    expect(await once(worker(), "exit")).toEqual([0, null]);
+    if (timed) {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        db.exec("PRAGMA busy_timeout=5000");
+        const completed = db.prepare(
+          "SELECT id FROM occurrences WHERE kind='scheduled' AND status='completed'",
+        );
+        // WebDriver's native window is closed. Poll SQLite independently.
+        const deadline = Date.now() + 80_000;
+        while (!completed.get() && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        expect(completed.all()).toHaveLength(1);
+        console.log("Observed one completed scheduled occurrence after Quit via systemd.");
+      } finally {
+        db.close();
+      }
+    } else {
+      expect(await once(worker(), "exit")).toEqual([0, null]);
+    }
     expect(fixture.queries).toHaveLength(queries + 1);
     const body = JSON.stringify(fixture.requests.slice(before));
     expect(body).toContain(selectedText);
@@ -439,5 +476,14 @@ describe("Background automations", function () {
     expect(sent).toContain(followUp);
     expect(fixture.queries).toHaveLength(queries + 1);
     await capture("continued-briefing");
+    if (process.env.UAW_INSTALLED) {
+      await click("Automations");
+      await click("View " + name);
+      await state("completed", 1);
+      await test("automation-disable").click();
+      await expect(test("schedule")).toHaveAttribute("data-state", "disabled");
+      await click("Close automations");
+      await quitOnXvfb();
+    }
   });
 });

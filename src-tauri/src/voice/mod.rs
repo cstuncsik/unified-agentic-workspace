@@ -69,6 +69,10 @@ struct Session {
 pub struct Microphone(Mutex<Option<Session>>);
 
 impl Microphone {
+    pub(crate) fn idle(&self) -> bool {
+        self.0.lock().is_ok_and(|data| data.is_none())
+    }
+
     pub fn cancel(&self) {
         if let Ok(mut slot) = self.0.lock() {
             if let Some(session) = slot.take() {

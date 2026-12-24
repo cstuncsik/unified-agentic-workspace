@@ -13,6 +13,8 @@ if ($existing -and ($existing.Description -ne $marker -or $existing.Actions.Coun
 }
 if (!$env:UAW_WORKER) {
     if ($existing) {
+        if ($env:UAW_UNINSTALL -and $existing.Actions[0].Execute -ne $env:UAW_UNINSTALL) { exit 2 }
+        if ($existing.State -eq 'Running') { exit 1 }
         Unregister-ScheduledTask -InputObject $existing -Confirm:$false
         if (Get-WakeTask) { exit 1 }
     }

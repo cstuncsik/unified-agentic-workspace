@@ -72,6 +72,23 @@ impl Profile {
         }
     }
 
+    // Multiple workers may overlap. The updater needs exclusive access
+    // only during package replacement, never while fetching a release.
+    pub(crate) fn worker_gate(&self, exclusive: bool) -> io::Result<fs::File> {
+        let gate = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.root.join("update.lock"))?;
+        if exclusive {
+            gate.try_lock()?
+        } else {
+            gate.try_lock_shared()?
+        }
+        Ok(gate)
+    }
+
     pub fn database(&self) -> PathBuf {
         self.root.join("chat.sqlite")
     }

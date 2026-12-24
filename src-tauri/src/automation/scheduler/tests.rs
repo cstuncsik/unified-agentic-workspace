@@ -8,6 +8,7 @@ fn a_disposable_profile_never_installs_or_removes_real_jobs() {
     let profile = Profile::isolated(root.path()).unwrap();
     assert!(reconcile(&profile, true).is_err());
     assert!(reconcile(&profile, false).is_ok());
+    assert!(remove_installed(&profile).is_ok());
     assert_eq!(root.path().read_dir().unwrap().count(), 0);
 }
 
@@ -25,6 +26,9 @@ fn replaces_an_owned_file_after_a_move_and_refuses_other_files_and_links() {
     assert!(registration::update(&path, None, Some(after)).is_err());
     assert_eq!(current().unwrap().as_deref(), Some(before));
     registration::update(&path, Some(before), Some(after)).unwrap();
+    assert_eq!(current().unwrap().as_deref(), Some(after));
+    assert!(registration::update(&path, Some(before), None).is_err());
+    assert!(registration::update(&path, Some(before), Some("changed")).is_err());
     assert_eq!(current().unwrap().as_deref(), Some(after));
     registration::update(&path, Some(after), None).unwrap();
     assert!(!path.exists());

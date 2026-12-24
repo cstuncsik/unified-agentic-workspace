@@ -18,6 +18,7 @@ mod providers;
 mod schema;
 mod services;
 mod strict_json;
+mod updates;
 mod util;
 mod voice;
 
@@ -30,12 +31,16 @@ pub fn run() {
         .setup(|app| {
             app.manage(Engine::open(Profile::resolve()?)?);
             app.manage(voice::Microphone::default());
+            updates::setup(app.handle());
             desktop::install(app);
             automation::startup(app.handle().clone());
             Ok(())
         })
         .on_window_event(desktop::window_event)
         .invoke_handler(tauri::generate_handler![
+            updates::update_status,
+            updates::check_update,
+            updates::install_update,
             desktop::desktop_preferences,
             desktop::save_desktop_preferences,
             desktop::set_quick_chat,
@@ -114,6 +119,20 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building UAW")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested {
+                code: None,
+                ref api,
+                ..
+            } = event
+            {
+                if app
+                    .state::<updates::Updates>()
+                    .installing
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    api.prevent_exit();
+                }
+            }
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Reopen { .. }) {
                 desktop::show(app);

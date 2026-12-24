@@ -20,4 +20,4 @@ done
 
 # Invoke the wdio binary directly (skips pnpm's pre-run deps check). Not exec'd
 # so the EXIT trap still runs to stop Xvfb; set -e propagates wdio's exit code.
-node_modules/.bin/wdio run wdio.conf.ts
+node_modules/.bin/wdio run wdio.conf.ts "$@"

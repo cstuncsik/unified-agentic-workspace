@@ -3,6 +3,9 @@
 identifier = "desktop-chat"
 description = "Conversation and workspace operations in the local main webview."
 commands.allow = [
+  "update_status",
+  "check_update",
+  "install_update",
   "desktop_preferences",
   "save_desktop_preferences",
   "set_quick_chat",

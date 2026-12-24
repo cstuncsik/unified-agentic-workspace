@@ -23,6 +23,8 @@ import ChatComposer from "./components/ChatComposer.vue";
 import ChatDetails from "./components/ChatDetails.vue";
 import PaneDivider from "./components/PaneDivider.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
+import UpdateBanner from "./components/UpdateBanner.vue";
+import { useUpdater } from "./composables/useUpdater";
 import SettingsView from "./components/SettingsView.vue";
 import { useConfirm } from "./composables/useConfirm";
 import { useQuickChat } from "./composables/useQuickChat";
@@ -52,6 +54,8 @@ const providerSettings = ref(false);
 const toolSettings = ref(false);
 const voiceSettings = ref(false);
 const settingsOpen = ref(false);
+const updates = useUpdater();
+const updateSettings = ref(false);
 const automationsOpen = ref(false);
 const detailsOpen = ref(false);
 const { quick, resizing, showQuickChat } = useQuickChat(
@@ -157,7 +161,8 @@ function revise() {
   void nextTick(() => composer.value?.focus());
 }
 
-function openSettings(providers = false, tools = false, voice = false) {
+function openSettings(providers = false, tools = false, voice = false, review = false) {
+  updateSettings.value = review;
   providerSettings.value = providers;
   toolSettings.value = tools;
   voiceSettings.value = voice;
@@ -238,6 +243,7 @@ function handleKey(event: KeyboardEvent) {
 }
 onMounted(() => {
   void chat.initialize();
+  void updates.startup();
   window.addEventListener("resize", resize);
   window.addEventListener("keydown", handleKey);
 });
@@ -367,6 +373,7 @@ onUnmounted(() => {
           <PanelRight :size="19" />
         </button>
       </header>
+      <UpdateBanner v-if="!quick" @review="openSettings(false, false, false, true)" />
       <div class="conversation" :class="{ started: chat.current }" @drop.prevent="drop">
         <ChatTranscript
           v-if="chat.current"
@@ -448,6 +455,7 @@ onUnmounted(() => {
       :providers="providerSettings"
       :tools="toolSettings"
       :voice="voiceSettings"
+      :updates="updateSettings"
       @close="settingsOpen = false"
     />
     <ConfirmDialog />

@@ -16,7 +16,7 @@
   --re-rn-light-border-strong: #d3d5de;
   --re-rn-light-text: #22232b;
   --re-rn-light-text-muted: #5f6374;
-  --re-rn-light-text-subtle: #696e80;
+  --re-rn-light-text-subtle: #64697b;
   --accent: light-dark(#5453cc, #a7a5ff);
   --active: color-mix(in srgb, var(--accent) 14%, transparent);
   --re-font-sans: "Inter Variable", system-ui, sans-serif;
