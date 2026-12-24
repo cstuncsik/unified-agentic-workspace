@@ -45,7 +45,7 @@ The baseline came from an archive of main at [b6f9e15](https://github.com/cstunc
 
 | Check | 0.8 baseline | 0.9 |
 | --- | --- | --- |
-| Rust on macOS arm64 | 344 unit, 1 headless passed | 372 unit, 3 headless passed. Three opt-in probes excluded from the normal run |
+| Rust on macOS arm64 | 344 unit, 1 headless passed | 372 unit, 3 headless passed. The same counts passed on Linux arm64. Three opt-in probes excluded from the normal run |
 | Vue and TypeScript | 121 tests, both type checks and build passed | 143 tests, both type checks and production build passed |
 | Linux arm64, WebKitGTK and Xvfb | 43 cases across 12 specs passed | 54 cases across 14 specs passed |
 | Isolated OS wake | Earlier marker probe only | Actual macOS worker execution verified separately |
@@ -68,13 +68,23 @@ pnpm e2e:docker
 
 The local Linux run used the equivalent debug Tauri build and WebDriver commands in an isolated Debian container with Xvfb, a separate target directory, synthetic audio and loopback servers. To capture the desktop journeys, set `UAW_SCREENSHOTS` to a writable directory inside the test environment. The [headless tests](../../src-tauri/tests/headless.rs) hold a write lock during worker startup, race two binaries, reopen the desktop engine during streaming, force a stale heartbeat, stop a live run and kill a worker. The [automation tests](../../src-tauri/src/automation/tests.rs) also simulate a refused connection, missing model, unavailable key store, stale consent, changed endpoint, busy chat and exhausted budget. The migration test upgrades a populated schema 11 database. The desktop crash fixture kills the worker after the loopback search service observes a request. Reopening and waking again leave the request count unchanged until confirmed retry.
 
+## Hosted evidence
+
+The [implementation at 8664675](https://github.com/cstuncsik/unified-agentic-workspace/commit/86646750d3355e19bf8576e9484adef95cbb15ea) passed all four jobs. Both scheduler logs show an executed `real_os_wake` test and a successful result. The OS probes each used a unique, temporary job. Neither required a persistent registration on the runner.
+
+- [Ubuntu 24.04](https://github.com/cstuncsik/unified-agentic-workspace/actions/runs/51627626558/job/159578912277) passed 54 desktop cases in 14 specs, 372 Rust unit tests and three headless tests. A transient systemd user timer started the debug worker. The test checked the single result, worker exit and removal of the service and timer.
+- [Windows](https://github.com/cstuncsik/unified-agentic-workspace/actions/runs/51627626510/job/159578823772) passed a real Task Scheduler wake under an interactive principal. A test-only wrapper supplied the isolated profile. The job also passed separate-process Credential Manager storage and retrieval with deletion, Job Object cancellation, five file tests and five calendar tests.
+- [Windows WebView2](https://github.com/cstuncsik/unified-agentic-workspace/actions/runs/51627626545/job/159578812679) passed all six preview formats, interaction, host isolation, Stop and recovery with zero connections to the loopback sentinel. [Prune tests](https://github.com/cstuncsik/unified-agentic-workspace/actions/runs/51627626498/job/159578762476) passed. Release jobs were skipped.
+
+The unmodified macOS embedded preview probe timed out twice on 0.9 during import and Markdown checks. The same probe also timed out on the clean 0.8 archive during the code check. The full 0.9 probe passed with `backgroundThrottling: "disabled"` added only to the temporary incognito test window in the [probe overrides](../../scripts/feasibility/artifacts.mjs). All six formats, host isolation, Stop, recovery and zero loopback connections were verified with that adjustment. Production throttling and CSP were unchanged. The original macOS probe remains sensitive to window scheduling in this environment.
+
 ## Platform evidence and remaining checks
 
-| Platform | Verified locally | Remaining checks |
+| Platform | Verified locally or on CI | Remaining checks |
 | --- | --- | --- |
 | macOS arm64 | Rust, headless worker races and a real temporary launchd wake while the GUI was quit. The probe checks the absence of the job, file and process afterward. | Signed microphone access, shortcut handling, installed recurring startup, real locked credentials and notification delivery |
-| Linux arm64 | Real desktop and worker processes. X11 shortcut conflict, rebind, Close, Quit, synthetic dictation, cancellation, handoff and restart. Unit syntax checked with systemd-analyze. | The container has no systemd user bus. A real user timer needs a signed-in session. Wayland global bindings are unavailable. Xvfb has no window manager. |
-| Windows | PowerShell scripts parsed on macOS. Windows-targeted CI covers Credential Manager, Job Objects, files and calendar logic. | No local Windows desktop. The OS wake probe requires an interactive Task Scheduler session. Verify installed recurring registration, shortcut behavior and toasts on a signed-in desktop. |
+| Linux arm64 | Real desktop and worker processes. X11 shortcut conflict, rebind, Close, Quit, synthetic dictation, cancellation, handoff and restart. Unit syntax checked with systemd-analyze. A real user timer ran on Ubuntu CI. | The container has no systemd user bus. Verify the installed recurring units across reboot in a signed-in session. Wayland global bindings are unavailable. Xvfb has no window manager. |
+| Windows | PowerShell scripts parsed on macOS. Windows CI passed Task Scheduler, Credential Manager, Job Objects, files, calendar logic and embedded previews. | No local Windows desktop. Verify installed recurring registration, shortcut behavior and toasts on a signed-in desktop. |
 
 The [Linux](../../.github/workflows/e2e.yml) and [Windows](../../.github/workflows/keystore.yml) jobs report explicit skips when a user scheduler is unavailable. A green job alone cannot confirm a wake. The draft PR records the hosted results. No personal microphone input, paid provider, personal keychain entry or persistent test registration is needed. Hardware sleep, reboot, microphone permission dialogs, real speech quality and delivery to a lock screen are outside the fixture evidence.
 
