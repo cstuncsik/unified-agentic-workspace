@@ -250,9 +250,11 @@ describe("Background automations", function () {
     await control("Save results").selectByVisibleText("Append to source chat");
     await next();
     await $("button*=Add rule").click();
-    await $("#automation-editor textarea").setValue('{"query":"Island park hours"}');
+    const exactArgs = '{"query":"Island park hours"}';
+    await $("#automation-editor textarea").setValue(exactArgs);
     await center("#automation-editor textarea");
     await capture("preapproved-light");
+    await expect($("#automation-editor textarea")).toHaveValue(exactArgs);
     await save();
     await test("automation-run").click();
     await state("completed", 3);

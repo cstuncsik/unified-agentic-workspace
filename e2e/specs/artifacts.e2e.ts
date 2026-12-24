@@ -46,6 +46,7 @@ async function blank(format: string, title: string) {
 }
 async function mode(name: "Source" | "Preview") {
   await $("span=" + name).click();
+  await expect(control(name)).toBeSelected();
 }
 async function ready() {
   await expect(stage()).toHaveAttribute("data-state", "ready");
@@ -125,9 +126,12 @@ describe("interactive artifacts", () => {
     await test("theme-light").click();
     await click("Close settings");
     await capture("dashboard-light");
+    // The divider tracks when Vue has switched between drawer and desktop layouts.
     await browser.setWindowSize(452, 810);
+    await control("Artifact panel width").waitForExist({ reverse: true });
     await capture("dashboard-narrow");
     await browser.setWindowSize(1270, 900);
+    await control("Artifact panel width").waitForExist();
     await mode("Source");
     await setSource(localEdit);
     await click("Save version");

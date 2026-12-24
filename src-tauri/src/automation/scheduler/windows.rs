@@ -26,6 +26,7 @@ fn installed(worker: Option<&str>, uninstall: Option<&str>) -> Result<(), String
         Some(11) => Err("Couldn’t read scheduled tasks. Check the Task Scheduler service and your account permissions.".into()),
         Some(12) => Err("Couldn’t register the repeating task. Check Task Scheduler permissions and reopen UAW.".into()),
         Some(13) => Err("Couldn’t remove the scheduled task. Wait for the worker to stop and retry.".into()),
+        Some(20..=29) => Err("The saved Windows task did not match UAW. Review it in Task Scheduler before retrying.".into()),
         _ => Err(HELP.into()),
     }
 }
@@ -104,7 +105,11 @@ fn recurring_registration() {
     let created = invoke(Some(path), None);
     let conflict = invoke(None, Some("another installation"));
     let cleanup = invoke(None, Some(path));
-    assert_eq!(created, Ok(Some(0)), "register a repeating task");
+    assert_eq!(
+        created,
+        Ok(Some(0)),
+        "register a repeating task (stale removal {conflict:?}, owner cleanup {cleanup:?})"
+    );
     assert_eq!(conflict, Ok(Some(2)), "a stale copy must refuse removal");
     assert_eq!(cleanup, Ok(Some(0)), "remove the test registration");
 }

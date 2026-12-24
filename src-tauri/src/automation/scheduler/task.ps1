@@ -17,27 +17,35 @@ function Get-WakeTask {
         if ($item.Name -eq $name) { return $item }
     }
 }
-function Test-Owner($definition) {
-    return ($definition.RegistrationInfo.Description -eq $marker -and
-        $definition.Actions.Count -eq 1 -and
-        $definition.Actions.Item(1).Type -eq 0 -and
-        $definition.Actions.Item(1).Arguments -eq '--run-due' -and
-        $definition.Principal.LogonType -eq 3 -and
-        $definition.Principal.RunLevel -eq 0 -and
-        ($definition.Principal.UserId -eq $sid -or $definition.Principal.UserId -eq $identity.Name))
+# Task Scheduler can return a local account name, domain-qualified name
+# or SID for the same principal. Resolve it before checking ownership.
+function Get-OwnerStatus($definition) {
+    if ($definition.RegistrationInfo.Description -ne $marker) { return 20 }
+    if ($definition.Actions.Count -ne 1 -or $definition.Actions.Item(1).Type -ne 0) { return 21 }
+    if ($definition.Actions.Item(1).Arguments -ne '--run-due') { return 22 }
+    $principal = $definition.Principal
+    if ($principal.LogonType -ne 3 -or $principal.RunLevel -ne 0) { return 23 }
+    if ($principal.UserId -ne $sid) {
+        $account = [System.Security.Principal.NTAccount]::new($principal.UserId)
+        if ($account.Translate([System.Security.Principal.SecurityIdentifier]).Value -ne $sid) { return 24 }
+    }
+    return 0
 }
-function Test-Worker($job) {
-    if (!$job -or !$job.Enabled) { return $false }
+function Get-WorkerStatus($job) {
+    if (!$job) { return 25 }
+    if (!$job.Enabled) { return 26 }
     $definition = $job.Definition
-    return ((Test-Owner $definition) -and
-        $definition.Actions.Item(1).Path -eq $env:UAW_WORKER -and
-        $definition.Triggers.Count -eq 1 -and
-        $definition.Triggers.Item(1).Repetition.Interval -eq 'PT1M')
+    $owner = Get-OwnerStatus $definition
+    if ($owner) { return $owner }
+    if ($definition.Actions.Item(1).Path -ne $env:UAW_WORKER) { return 27 }
+    if ($definition.Triggers.Count -ne 1) { return 28 }
+    if ($definition.Triggers.Item(1).Repetition.Interval -ne 'PT1M') { return 29 }
+    return 0
 }
 
 $failureStage = 11
 $existing = Get-WakeTask
-if ($existing -and !(Test-Owner $existing.Definition)) { exit 2 }
+if ($existing -and (Get-OwnerStatus $existing.Definition)) { exit 2 }
 if (!$env:UAW_WORKER) {
     $failureStage = 13
     if ($existing) {
@@ -49,7 +57,7 @@ if (!$env:UAW_WORKER) {
     exit 0
 }
 # Re-registering a matching task would postpone its next wake.
-if (Test-Worker $existing) { exit 0 }
+if ((Get-WorkerStatus $existing) -eq 0) { exit 0 }
 
 $failureStage = 12
 $definition = $service.NewTask(0)
@@ -57,11 +65,13 @@ $definition.RegistrationInfo.Description = $marker
 $definition.Principal.UserId = $sid
 $definition.Principal.LogonType = 3 # TASK_LOGON_INTERACTIVE_TOKEN
 $definition.Principal.RunLevel = 0 # TASK_RUNLEVEL_LUA
+$definition.Settings.Enabled = $true
 $definition.Settings.StartWhenAvailable = $true
 $definition.Settings.DisallowStartIfOnBatteries = $false
 $definition.Settings.StopIfGoingOnBatteries = $false
 $definition.Settings.MultipleInstances = 2 # TASK_INSTANCES_IGNORE_NEW
 $trigger = $definition.Triggers.Create(1) # TASK_TRIGGER_TIME
+$trigger.Enabled = $true
 $trigger.StartBoundary = [DateTime]::Now.AddMinutes(1).ToString('s', [Globalization.CultureInfo]::InvariantCulture)
 $trigger.Repetition.Interval = 'PT1M'
 $action = $definition.Actions.Create(0) # TASK_ACTION_EXEC
@@ -69,5 +79,5 @@ $action.Path = $env:UAW_WORKER
 $action.Arguments = '--run-due'
 $flags = if ($existing) { 4 } else { 2 } # TASK_UPDATE or TASK_CREATE
 $null = $folder.RegisterTaskDefinition($name, $definition, $flags, $sid, $null, 3)
-if (!(Test-Worker (Get-WakeTask))) { exit 12 }
-exit 0
+$status = Get-WorkerStatus (Get-WakeTask)
+exit $status
