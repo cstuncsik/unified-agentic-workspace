@@ -10,13 +10,14 @@ Start with a clean checkout and the development dependencies. Use Node 22.18 or 
 
 ```sh
 pnpm install --frozen-lockfile
+rustup component add rust-docs
 cargo fetch --locked --manifest-path src-tauri/Cargo.toml
 node scripts/notices.mjs --check
 node scripts/release/build.mjs
-node --test scripts/release/manifest.test.mjs
+node --test scripts/release/manifest.test.mjs scripts/release/linux-home.test.mjs
 ```
 
-For just the manifest fixtures, build `cargo build --locked --manifest-path src-tauri/Cargo.toml --example release_probe` before the last command. Run `actionlint .github/workflows/release.yml` to check the workflow syntax. Never run the installed lifecycle script against a personal user account.
+To run just the tests, build `cargo build --locked --manifest-path src-tauri/Cargo.toml --example release_probe` before the last command. Run `actionlint .github/workflows/release.yml` to check the workflow syntax. Never run the installed lifecycle script against a personal user account.
 
 [The build](../../scripts/release/build.mjs) compiles the production frontend once and builds two native packages using locked dependencies. The lower preview is a temporary copy of this source with package, lock, Tauri and Cargo versions set to 1.0.0-rc.0. It exercises an actual version change and compatible state. Migration tests and the historical 0.1.8 fixture provide separate coverage. The Rust [helper](../../src-tauri/examples/release_probe.rs) verifies Tauri signatures and can seed one read-only automation in a new hosted runner profile. It is excluded from installed packages.
 
@@ -24,7 +25,7 @@ The build writes under `$RUNNER_TEMP/rehearsal` in CI, or `src-tauri/target/rehe
 
 | Package | Checks in the rehearsal | Limits |
 | --- | --- | --- |
-| Universal macOS app, DMG and updater archive | Attach a read-only disk image, copy with ditto and detach. Check the ARM64 and Intel slices, io.n8n.uaw identifier, icon, microphone description and entitlement, ad-hoc signature and bundled notice bytes. | An ARM runner exercises its native slice. Intel execution, Gatekeeper acceptance, Developer ID and notarization require separate proof. The 11.0 deployment target is a build setting. |
+| Universal macOS app, DMG and updater archive | Attach a read-only disk image, copy with ditto and detach. Check the ARM64 and Intel slices, io.n8n.uaw identifier, icon, microphone description and entitlement, hardened runtime, ad-hoc signature and bundled notice bytes. Compare the executable with the verified updater archive. | An ARM runner exercises its native slice. Intel execution, Gatekeeper acceptance, Developer ID and notarization require separate proof. The 11.0 deployment target is a build setting. |
 | Windows x64 NSIS | Install per user, check the registry version, installed executable architecture, product metadata, resources and unsigned Authenticode status. Exercise update mode and silent uninstall. | Requires WebView2. An unsigned test package cannot establish publisher identity or reputation. |
 | Linux x64 Debian | Check amd64 metadata, dpkg install and upgrade, executable architecture, desktop entry, icon, notices and removal. | The Ubuntu 24.04 builder sets a newer glibc baseline than historical Ubuntu 22.04 builds. Verify other distributions individually. |
 | Linux x64 AppImage | Extract the image, compare resources, inventory ELF files against the builder's packages and run the headless command using extract-and-run. | FUSE mounting, portable GUI and recurring wake from the mounted image still need a compatible desktop. Review all unassigned or rewritten payloads and the outer runtime. |
@@ -33,7 +34,7 @@ The version in Settings and the signed feed uses SemVer. The preview 1.0.0-rc.1 
 
 ## Installed lifecycle
 
-The [hosted fixture](../../scripts/release/installed.mjs) requires a fresh hosted OS user, an absent UAW profile and no matching registration. The app ignores debug overrides in release mode. The fixture uses its real per-user data path, checks a clean boot and then starts alongside a [populated legacy profile](../../e2e/legacy-fixture.ts) built from the unchanged migration series. It compares paths, modification times and SHA-256 digests of the old database, config, transcript, worktree and simulated credential. The Rust helper checks the v1 keychain service. Real legacy credential migration and deletion are outside this fixture.
+The [hosted fixture](../../scripts/release/installed.mjs) requires a fresh hosted OS user, an absent UAW profile and no matching registration. It supplies a decoy debug data path and requires the release app to ignore it. The fixture uses its real per-user data path, checks a clean boot and then starts alongside a [populated legacy profile](../../e2e/legacy-fixture.ts) built from the unchanged migration series. It compares paths, modification times and SHA-256 digests of the old database, config, transcript, worktree and simulated credential. The Rust helper checks the v1 keychain service. Real legacy credential migration and deletion are outside this fixture.
 
 The fixture registers the installed executable for a weekday briefing, terminates the GUI, advances the due timestamp, waits up to 135 seconds for an actual recurring OS wake and checks one loopback request, one result and no replay after a duplicate invocation. It moves the app on macOS or launches a copied executable from another directory on Windows and Linux. It checks the changed path, rejects an interrupted artifact against its original signature, reopens the working copy, upgrades from the earlier preview and checks the path again. Chats, a draft, file bytes, artifacts, settings, completed history and a pending decision must survive. The damage simulation uses the verification helper. The upgrade uses installers directly. A production in-app download, native replacement and automatic restart still require independent verification.
 

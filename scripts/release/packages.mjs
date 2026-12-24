@@ -5,6 +5,7 @@ import path from "node:path";
 import { assets, config, resources, sha256, version } from "./manifest.mjs";
 import { rehearsal } from "./rehearsal.mjs";
 import { debianVersion } from "./debian.mjs";
+import { rustNotices } from "./rust-notices.mjs";
 
 export const mac = process.platform === "darwin";
 export const windows = process.platform === "win32";
@@ -14,15 +15,26 @@ export const run = (cmd, args, options = {}) =>
   execFileSync(cmd, args, { encoding: "utf8", timeout: 120_000, ...options }).trim();
 
 export function powershell(script, extra = {}) {
+  // Use the inbox Windows PowerShell modules, never the GitHub runner's
+  // inherited PowerShell 7 search path in a Windows PowerShell 5 process.
+  const home = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0");
+  const env = { ...process.env, ...extra };
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === "psmodulepath") delete env[key];
+  }
+  env.PSModulePath = path.join(home, "Modules");
   return run(
-    "powershell.exe",
+    path.join(home, "powershell.exe"),
     ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; " + script],
-    { env: { ...process.env, ...extra } },
+    { env },
   );
 }
 
 function notices(dir) {
   for (const file of resources) assert.equal(sha256(path.join(dir, file)), sha256(file));
+  for (const [source, file] of Object.entries(rustNotices())) {
+    assert.equal(sha256(path.join(dir, file)), sha256(source), file);
+  }
   assert.ok(!fs.existsSync(path.join(dir, "sidecar")));
 }
 
@@ -76,13 +88,20 @@ export function install(release, root) {
   if (mac) {
     const app = path.join(root, "UAW.app");
     if (fs.existsSync(app)) fs.renameSync(app, path.join(root, "previous.app"));
-    return copyDmg(file, app, release);
+    const exe = copyDmg(file, app, release);
+    const archive = path.join(root, release);
+    fs.mkdirSync(archive);
+    run("tar", ["-xzf", path.join(rehearsal, release, "UAW.app.tar.gz"), "-C", archive]);
+    const updater = checkApp(path.join(archive, "UAW.app"), release);
+    assert.equal(sha256(exe), sha256(updater), "DMG and update payloads differ");
+    return exe;
   }
   if (windows) {
     const exe = path.join(process.env.LOCALAPPDATA, "UAW", "uaw.exe");
     run(file, ["/S", ...(release === version ? ["/UPDATE"] : [])]);
     const status = powershell(
       `
+      Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
       $item = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\UAW'
       if ($item.DisplayVersion -ne $env:EXPECTED) { throw 'NSIS version mismatch' }
       foreach ($file in @($env:INSTALLER, $env:INSTALLED)) {

@@ -34,7 +34,7 @@ fn signed_preview_is_bound_to_version_channel_platform_and_bytes() {
             .unwrap()
             .is_none());
     }
-    feed.target = "linux-x86_64-appimage";
+    feed.target = "windows-x86_64";
     assert!(validate(&feed, &version, raw, sig).is_err());
     feed.target = "linux-x86_64-deb";
     let preview = feed.endpoint();
@@ -65,7 +65,8 @@ fn legacy_key_and_non_release_builds_cannot_opt_in() {
 async fn incomplete_unavailable_and_excessive_downloads_fail_before_install() {
     let (feed, fixture) = fixture();
     let payload = b"harmless update fixture";
-    let signature = fixture["manifest"]["platforms"][feed.target]["signature"]
+    let manifest: Value = serde_json::from_str(fixture["raw"].as_str().unwrap()).unwrap();
+    let signature = manifest["platforms"][feed.target]["signature"]
         .as_str()
         .unwrap();
     for (status, length, limit, valid) in [

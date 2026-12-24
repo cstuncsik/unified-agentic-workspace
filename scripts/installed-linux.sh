@@ -5,10 +5,11 @@ set -euo pipefail
 [[ $(uname -s) == Linux && -x /usr/bin/uaw ]]
 dpkg-query -S /usr/bin/uaw
 if [[ ${RUNNER_ENVIRONMENT:-} != github-hosted ]]; then
-  [[ -f /.dockerenv && $(ls /sys/class/net) == lo ]] || {
+  # Docker Desktop also exposes dormant tunnel interfaces in --network none.
+  if [[ ! -f /.dockerenv ]] || ! node -e 'process.exit(Object.values(require("os").networkInterfaces()).flat().every(i => i.internal) ? 0 : 1)'; then
     echo "Requires a fresh offline Docker container or a GitHub-hosted runner." >&2
     exit 1
-  }
+  fi
 fi
 [[ ! -e /tmp/.X11-unix/X99 ]]
 export UAW_BIN=/usr/bin/uaw UAW_INSTALLED=isolated UAW_XVFB_SHORTCUTS=1
@@ -26,7 +27,8 @@ fi
 systemctl --user show --property=Version --value
 job=io.n8n.uaw.v1.wake
 profile=$HOME/.local/share/io.n8n.uaw
-[[ -z ${XDG_DATA_HOME:-} && -z ${XDG_CONFIG_HOME:-} ]]
+node scripts/release/linux-home.mjs
+unset XDG_DATA_HOME XDG_CONFIG_HOME
 [[ ! -e "$profile" && ! -L "$profile" ]]
 for suffix in service timer; do
   unit=$HOME/.config/systemd/user/$job.$suffix

@@ -70,13 +70,19 @@ onMounted(() => {
           :value="updates.progress.total ? updates.progress.received : undefined"
         />
       </template>
-      <div v-else class="offline">
-        <h4><ShieldCheck :size="17" /> Update checks are off for this build</h4>
-        <p>
+      <section
+        v-else
+        class="offline"
+        tabindex="0"
+        aria-labelledby="updates-off"
+        aria-describedby="updates-off-help"
+      >
+        <h4 id="updates-off"><ShieldCheck :size="17" /> Update checks are off for this build</h4>
+        <p id="updates-off-help">
           This copy has no active feed. It won’t contact an update server or install a new version.
           Use a verified installer to upgrade.
         </p>
-      </div>
+      </section>
     </template>
     <p role="status">
       <template v-if="updates.checking">Checking for updates…</template>

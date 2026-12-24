@@ -7,3 +7,9 @@ src-tauri/target
 .github
 *.log
 .DS_Store
+.pnpm-store
+.env*
+**/.env*
+**/*.key
+**/*.p12
+**/*.pfx

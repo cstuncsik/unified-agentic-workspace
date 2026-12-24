@@ -96,6 +96,11 @@ async function inspectUpdates(theme: string) {
   console.log("Updates profile copy", theme, sample, "ratio", ratio.toFixed(2));
   expect(ratio).toBeGreaterThanOrEqual(4.5);
   expect(sample.focus).toBe(true);
+  await browser.keys("Tab");
+  const offline = panel.$('[aria-labelledby="updates-off"]');
+  await expect(offline).toBeFocused();
+  await expect(offline).toHaveAttribute("aria-describedby", "updates-off-help");
+  await expect($("#updates-off-help")).toHaveText(expect.stringContaining("verified installer"));
   await browser.setWindowSize(580, 800);
   await browser.execute(() => document.documentElement.style.setProperty("zoom", "125%"));
   await capture("updates-scaled-" + theme);

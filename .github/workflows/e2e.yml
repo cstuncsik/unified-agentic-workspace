@@ -69,6 +69,8 @@ jobs:
       # The binary integration test can overwrite target/debug/uaw without
       # Tauri's embedded frontend. Run it after the WebDriver session.
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Check signed loopback update and restart on inert files
+        run: xvfb-run -a cargo run --locked --manifest-path src-tauri/Cargo.toml --example update_fixture
       - name: Check OS wake when the runner has a systemd user manager
         working-directory: src-tauri
         run: |

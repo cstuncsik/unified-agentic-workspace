@@ -41,7 +41,16 @@ test("release rehearsal is read-only, pinned and detached from tags, secrets and
 });
 
 test("reject unsupported channels and order Debian previews before stable", () => {
-  for (const release of ["0.1.8", "1.0.0-dev.0", "1.0.0-rc", "1.0.0+42", "1.0.0-rc.1/latest.json"])
+  for (const release of [
+    "0.1.8",
+    "1.0.0-dev.0",
+    "1.0.0-rc",
+    "1.0.0-rc.01",
+    "1.0.0-rc.4294967296",
+    "1.0.01",
+    "1.0.0+42",
+    "1.0.0-rc.1/latest.json",
+  ])
     assert.throws(() => channelFor(release));
   assert.equal(channelFor("1.0.0"), "stable");
   assert.equal(channelFor("1.0.0-rc.1"), "preview");
@@ -91,11 +100,15 @@ test("all five platforms require signed assets, a complete signed manifest and r
   });
 });
 
-test("installed state fixture preserves relationships through all current migrations", () => {
+test("restoring a closed profile recovers data and approvals after database damage", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "uaw-lifecycle-"));
   const file = (name) => path.join(root, name);
-  const db = new DatabaseSync(":memory:");
+  const profile = file("v1");
+  const database = file("v1/chat.sqlite");
+  fs.mkdirSync(profile);
+  let db = new DatabaseSync(database);
   try {
+    db.exec("PRAGMA journal_mode=WAL");
     const chat = "src-tauri/src/db/chat";
     for (const name of fs
       .readdirSync(chat)
@@ -103,15 +116,26 @@ test("installed state fixture preserves relationships through all current migrat
       .sort())
       db.exec(read(path.join(chat, name)));
     db.exec("INSERT INTO schedules VALUES('s',1,'{}','hash',NULL,1,'enabled',100)");
-    fs.mkdirSync(file("v1"));
     populate(db, file);
-    assert.deepEqual(snapshot(db, file), snapshot(db, file));
+    const expected = snapshot(db, file);
+    db.close();
+    fs.cpSync(profile, file("backup"), { recursive: true });
+    fs.writeFileSync(database, "damaged");
+    fs.writeFileSync(file("v1/config.json"), "{}");
+    db = new DatabaseSync(database);
+    assert.throws(() => snapshot(db, file), /not a database/);
+    db.close();
+    fs.renameSync(profile, file("damaged"));
+    fs.cpSync(file("backup"), profile, { recursive: true });
+    db = new DatabaseSync(database);
+    assert.deepEqual(snapshot(db, file), expected);
+    assert.equal(fs.readFileSync(file("damaged/chat.sqlite"), "utf8"), "damaged");
     assert.equal(
       db.prepare("SELECT status FROM occurrences WHERE id='ask'").get().status,
       "approval",
     );
   } finally {
-    db.close();
+    if (db.isOpen) db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

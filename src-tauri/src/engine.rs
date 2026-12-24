@@ -72,15 +72,40 @@ impl Profile {
         }
     }
 
+    fn open_lock(&self, name: &str, create: bool) -> io::Result<fs::File> {
+        // A worker takes the update lock before preparing any profile files.
+        // Reject an aliased v1 directory before creating the lock as well.
+        if !fs::symlink_metadata(&self.root)?.is_dir() {
+            return Err(io::Error::other("Expected a profile directory."));
+        }
+        let mut options = fs::File::options();
+        options
+            .read(true)
+            .write(true)
+            .create(create)
+            .truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options.open(self.root.join(name))?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("Expected a regular lock file."));
+        }
+        Ok(file)
+    }
+
     // Multiple workers may overlap. The updater needs exclusive access
     // only during package replacement, never while fetching a release.
     pub(crate) fn worker_gate(&self, exclusive: bool) -> io::Result<fs::File> {
-        let gate = fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.root.join("update.lock"))?;
+        let gate = self.open_lock("update.lock", true)?;
         if exclusive {
             gate.try_lock()?
         } else {
@@ -169,12 +194,7 @@ impl Engine {
     pub fn open(mut profile: Profile) -> Result<Self, Box<dyn std::error::Error>> {
         profile.prepare()?;
         // The desktop owns interactive turns, file processing and drafts.
-        let writer = fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(profile.root.join("desktop.lock"))?;
+        let writer = profile.open_lock("desktop.lock", true)?;
         writer
             .try_lock()
             .map_err(|_| "This UAW profile is already open.")?;
@@ -193,11 +213,7 @@ impl Engine {
         if !db.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE occurrence IS NULL AND status IN ('pending','streaming'))",[],|r|r.get::<_,bool>(0)).unwrap_or(false) {
             return Ok(())
         }
-        if let Ok(lock) = fs::File::options()
-            .read(true)
-            .write(true)
-            .open(self.profile.root.join("desktop.lock"))
-        {
+        if let Ok(lock) = self.profile.open_lock("desktop.lock", false) {
             if lock.try_lock().is_ok() {
                 let _guard = DesktopWriter(lock);
                 crate::chat::recover(&mut db)
@@ -349,12 +365,16 @@ mod tests {
         let dir = tempdir().unwrap();
         let profile = || Profile::isolated(dir.path()).unwrap();
         symlink(dir.path(), &profile().root).unwrap();
+        assert!(profile().worker_gate(false).is_err());
+        assert!(!dir.path().join("update.lock").exists());
         assert!(Engine::open(profile()).is_err());
         fs::remove_file(&profile().root).unwrap();
 
         profile().prepare().unwrap();
         let original = dir.path().join("uaw.sqlite");
         fs::write(&original, []).unwrap();
+        symlink(&original, profile().root.join("update.lock")).unwrap();
+        assert!(profile().worker_gate(true).is_err());
         symlink(&original, profile().database()).unwrap();
         assert!(Engine::open(profile()).is_err());
         assert_eq!(fs::metadata(&original).unwrap().len(), 0);

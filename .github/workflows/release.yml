@@ -58,6 +58,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # stable
         with:
           toolchain: stable
+          components: rust-docs
           targets: ${{ matrix.rust-targets }}
       - uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
@@ -89,7 +90,7 @@ jobs:
       - name: Build both preview packages and verify disposable signatures
         run: node scripts/release/build.mjs
       - name: Validate full-feed fixtures and release boundaries
-        run: node --test scripts/release/manifest.test.mjs
+        run: node --test scripts/release/manifest.test.mjs scripts/release/linux-home.test.mjs
       - name: Install, preserve both profiles, wake, upgrade and remove
         if: runner.os != 'Linux'
         run: node --import tsx scripts/release/installed.mjs

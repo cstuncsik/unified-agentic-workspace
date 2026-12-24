@@ -12,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { legacyFixture } from "../../e2e/legacy-fixture.ts";
 import { assets, config, verify, version } from "./manifest.mjs";
 import { populate, snapshot } from "./fixtures.mjs";
+import { checkLinuxHome } from "./linux-home.mjs";
 import { install, inspectImage, linux, mac, powershell, run, windows } from "./packages.mjs";
 import { probe, rehearsal } from "./rehearsal.mjs";
 
@@ -72,9 +73,14 @@ function registered() {
   return service.match(/^ExecStart=":(.*)" --run-due$/m)?.[1] ?? "unexpected";
 }
 
-if (linux)
-  assert.ok(!process.env.XDG_DATA_HOME && !process.env.XDG_CONFIG_HOME && absent("/usr/bin/uaw"));
-if (windows) assert.ok(absent(path.join(process.env.LOCALAPPDATA, "UAW")));
+if (linux) {
+  assert.ok(absent("/usr/bin/uaw"), "Refusing to replace an existing /usr/bin/uaw");
+  checkLinuxHome();
+  delete process.env.XDG_DATA_HOME;
+  delete process.env.XDG_CONFIG_HOME;
+}
+if (windows)
+  assert.ok(absent(path.join(process.env.LOCALAPPDATA, "UAW")), "Existing Windows installation");
 assert.ok(absent(base), "Refusing to touch an existing profile");
 assert.equal(registered(), "", "Refusing to touch an existing registration");
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "uaw-install-")));
@@ -99,7 +105,11 @@ async function until(check, label, timeout = 35_000) {
 }
 
 async function boot(state) {
-  const child = spawn(exe, [], { stdio: "inherit" });
+  const decoy = path.join(root, "decoy");
+  const child = spawn(exe, [], {
+    stdio: "inherit",
+    env: { ...process.env, UAW_TEST_DATA_DIR: decoy },
+  });
   const exited = once(child, "exit");
   try {
     await until(() => {
@@ -112,6 +122,7 @@ async function boot(state) {
     }, "desktop startup and registration");
     await delay(1800);
     assert.equal(child.exitCode, null);
+    assert.ok(absent(decoy), "Release app honored a debug data override");
   } finally {
     child.kill();
     await exited;
@@ -194,8 +205,12 @@ try {
   assert.deepEqual(snapshot(db, file), saved);
   db.close();
   db = null;
+  const oldCopy = exe;
   exe = install(version, root);
   await boot(exe);
+  const stale = spawnSync(oldCopy, ["--remove-scheduler"], { timeout: 30_000 });
+  assert.equal(stale.status, 1, "An old copy must refuse to unregister the new worker");
+  assert.equal(registered(), exe);
   db = new DatabaseSync(database);
   assert.deepEqual(snapshot(db, file), saved);
   assert.deepEqual(snapshotLegacy(), legacy);

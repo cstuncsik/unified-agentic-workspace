@@ -42,6 +42,9 @@ it("shows legacy data and avoids all network checks on a rehearsal build", async
   const panel = mount(UpdateSettings, { props: { unsaved: false } });
   await flushPromises();
   expect(panel.text()).toContain(build.dataRoot);
+  const guidance = panel.get('section[tabindex="0"]');
+  expect(guidance.attributes("aria-labelledby")).toBe(guidance.get("h4").attributes("id"));
+  expect(guidance.attributes("aria-describedby")).toBe(guidance.get("p").attributes("id"));
   expect(panel.find("button").exists()).toBe(false);
   await updates.checkForUpdate();
   expect(calls).toEqual(["update_status"]);

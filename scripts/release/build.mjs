@@ -18,6 +18,7 @@ import {
 } from "./manifest.mjs";
 import { macTarget, probe, rehearsal, targetDir, tauri, withTestKey } from "./rehearsal.mjs";
 import { prepareDeb } from "./debian.mjs";
+import { rustNotices } from "./rust-notices.mjs";
 
 const platform = process.platform;
 const mac = platform === "darwin";
@@ -65,6 +66,7 @@ function build(cwd, release, signing) {
     build: { beforeBuildCommand: null },
     bundle: {
       createUpdaterArtifacts: true,
+      resources: { ...config.bundle.resources, ...rustNotices() },
       ...(mac
         ? {
             macOS: {

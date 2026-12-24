@@ -14,7 +14,9 @@ export const all = ["darwin", "win32", "linux"];
 export const resources = ["LICENSE", "THIRD_PARTY_NOTICES.txt"];
 
 export function channelFor(release) {
-  assert.match(release, /^1\.\d+\.\d+(?:-rc\.\d+)?$/);
+  const match = /^1\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$/.exec(release);
+  assert.ok(match, "Expected a 1.x release or numbered release candidate");
+  if (match[3]) assert.ok(Number(match[3]) <= 0xffffffff, "Unsupported release candidate number");
   return release.includes("-") ? "preview" : "stable";
 }
 
