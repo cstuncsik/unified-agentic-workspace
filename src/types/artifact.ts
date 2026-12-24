@@ -35,6 +35,7 @@ export interface Revision {
   kind: "user" | "model" | "restore";
   createdAt: string;
   runId: string | null;
+  originLocal: boolean;
   destination: Destination | null;
   conflict: boolean;
 }

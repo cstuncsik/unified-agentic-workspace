@@ -2,7 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { CircleAlert, RotateCcw, ShieldCheck, Square } from "@lucide/vue";
 import type { Format } from "../types/artifact";
-import Renderer from "../preview/renderer.worker?worker&inline";
+import MarkupRenderer from "../preview/markup.worker?worker&inline";
 import { displayTree } from "../preview/display";
 import { errors, type Display, type Failure } from "../preview/protocol";
 import sheet from "../preview/display.css?inline";
@@ -15,7 +15,10 @@ const failure = ref<Failure>("unavailable");
 let worker: Worker | undefined;
 let timeout: number | undefined;
 let root: ShadowRoot;
+let generation = 0;
+
 function stop(error?: Failure) {
+  generation++;
   window.clearTimeout(timeout);
   worker?.terminate();
   worker = undefined;
@@ -24,8 +27,9 @@ function stop(error?: Failure) {
   state.value = error ? "failed" : "stopped";
 }
 
-function run() {
+async function run() {
   stop();
+  const token = generation;
   state.value = "loading";
   const { format, source, revisionId: revision } = props;
   let step = 0;
@@ -38,6 +42,12 @@ function run() {
     timeout = window.setTimeout(() => stop("timeout"), 5000);
   }
   try {
+    arm();
+    const Renderer =
+      format === "markdown" || format === "svg" || format === "code"
+        ? MarkupRenderer
+        : (await import("../preview/renderer.worker?worker&inline")).default;
+    if (token !== generation) return;
     const instance = (worker = new Renderer());
     instance.onerror = (event) => {
       event.preventDefault();
@@ -81,10 +91,9 @@ function run() {
         stop("display");
       }
     };
-    arm();
     instance.postMessage({ revision, step, format, source });
   } catch {
-    stop("unavailable");
+    if (token === generation) stop("unavailable");
   }
 }
 onMounted(() => {

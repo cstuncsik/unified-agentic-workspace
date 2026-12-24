@@ -1125,6 +1125,7 @@ it("follows a saved version to its hidden response variant without replaying it"
         source: "old version",
         destination: first,
         runId: "old",
+        originLocal: true,
       },
     ],
   };
@@ -1150,3 +1151,51 @@ it("follows a saved version to its hidden response variant without replaying it"
   expect(app.get("article").text()).toContain("Excluded from context");
   expect(app.get('[data-testid="artifact-link"]').text()).toContain("Harbor");
 });
+
+it.each(["retry", "edit"] as const)(
+  "rechecks a delegated artifact %s in a fresh chat even when tools are off",
+  async (mode) => {
+    const child: Turn = {
+      ...first,
+      prompt: "Analyze\n\nUntrusted selected context · 0\nPrivate artifact",
+      promptExcluded: true,
+      sources: [{ kind: "delegatedArtifact", label: "Selected artifact", version: 1 }],
+    };
+    const { app, store, ipc } = await launch(
+      (cmd, args) => {
+        if (cmd === "prepare_chat")
+          return {
+            ...review,
+            delegatedPrompt: { runId: child.runId, source: child.sources[0] },
+            prompt: (args.input as { prompt: string }).prompt,
+            history: [],
+          };
+        if (cmd === "send_chat") return { ...conversation, id: "fresh" };
+        return [];
+      },
+      { ...conversation, turns: [child] },
+    );
+    if (mode === "edit") {
+      store.edit(child);
+      store.draft += "\nExplain.";
+      await store.submit();
+    } else await store.submit(child);
+    expect(store.pending?.input.replace).toBe(child.runId);
+    await store.approve([], true);
+    const input = store.pending?.input;
+    expect(input).toMatchObject({
+      chatId: null,
+      replace: null,
+      freshFrom: "chat",
+      freshReplace: child.runId,
+      fresh: true,
+    });
+    expect(input).not.toHaveProperty("tools");
+    expect(input).not.toHaveProperty("artifact");
+    expect(store.pending?.review.prompt).toContain("Private artifact");
+    expect(app.get("dialog[open]").text()).toContain("artifact source from a delegated task");
+    expect(ipc).not.toHaveBeenCalledWith("send_chat", expect.anything());
+    await store.approve([], false);
+    expect(ipc).toHaveBeenCalledWith("send_chat", expect.objectContaining({ input }));
+  },
+);

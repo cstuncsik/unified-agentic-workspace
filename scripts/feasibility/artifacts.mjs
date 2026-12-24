@@ -177,12 +177,31 @@ try {
   if (app?.pid && app.exitCode === null && !app.signalCode) {
     const exit = new Promise((resolve) => app.once("exit", resolve));
     const force = setTimeout(() => app.kill("SIGKILL"), 3000);
-    app.kill();
+    // WebView2 may keep writing to the probe's private profile after the
+    // host exits. Stop only this disposable app and its descendants.
+    if (
+      !windows ||
+      spawnSync("taskkill", ["/PID", String(app.pid), "/T", "/F"], {
+        windowsHide: true,
+        timeout: 10000,
+      }).status !== 0
+    )
+      app.kill();
     await exit;
     clearTimeout(force);
   }
   canary.close();
   canary.closeAllConnections();
   rmSync(dist, { recursive: true, force: true });
-  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  // Rescan from the root if a late profile write raced directory traversal.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (!windows || !["EBUSY", "ENOTEMPTY", "EPERM"].includes(error.code) || attempt >= 20)
+        throw error;
+      await delay(500);
+    }
+  }
 }

@@ -162,6 +162,16 @@ impl Part {
     }
 }
 
+/// A delegated prompt embeds a copy of selected source. Keep its privacy
+/// marker through retries and edits without attaching any additional text
+/// or conferring access to the originating document.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct DelegatedPrompt {
+    run_id: String,
+    source: Reference,
+}
+
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Review {
@@ -172,6 +182,8 @@ pub struct Review {
     head: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     artifact_head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delegated_prompt: Option<DelegatedPrompt>,
     replace: Option<String>,
     project_id: Option<String>,
     project_name: Option<String>,
@@ -188,6 +200,17 @@ pub struct Review {
 }
 
 impl Review {
+    fn protect_replacement(&mut self, turn: &Turn) {
+        self.delegated_prompt =
+            turn.sources
+                .iter()
+                .find(|s| s.delegated())
+                .map(|source| DelegatedPrompt {
+                    run_id: turn.run_id.clone(),
+                    source: source.clone(),
+                });
+    }
+
     fn include_artifact(&mut self, db: &Connection, selection: &Selection) -> Result<(), String> {
         let chat = self.chat_id.as_deref().ok_or(STALE)?;
         if self.replace.is_some() {
@@ -346,6 +369,9 @@ impl Review {
             None => turns.len(),
         };
         let previous = turns.get(end).unwrap_or(head);
+        if self.replace.is_some() {
+            self.protect_replacement(previous);
+        }
         let prefix = &turns[..end];
         let mut ids = if previous.inherited {
             // A fork never looks up a mutable or deleted source conversation.
@@ -391,7 +417,7 @@ impl Review {
             }
             // Results can quote selected source. Keep those pairs together in
             // the transcript without carrying them into later requests.
-            if turn.sources.iter().any(Reference::artifact) {
+            if turn.artifact_reply {
                 continue;
             }
             for call in &turn.calls {
@@ -468,6 +494,7 @@ impl Plan {
             chat_id: input.chat_id.clone(),
             head: input.head.clone(),
             artifact_head: None,
+            delegated_prompt: None,
             replace: input.replace.clone(),
             project_id: None,
             project_name: None,
@@ -492,6 +519,28 @@ impl Plan {
             || (input.replace.is_none() && chat.as_ref().is_some_and(|c| c.draft.review));
         let turns = chat.map(|c| c.turns).unwrap_or_default();
         let (parent, changed) = review.include_history(db, &account, &turns)?;
+        if input.fresh_replace.is_some() || (input.fresh_from.is_some() && input.preserve_draft) {
+            // A fresh retry carries only the visible prompt, which can itself
+            // contain the selected source. Resolve provenance at its old turn.
+            let original = input.fresh_from.as_deref().ok_or(STALE)?;
+            let original = store::load(db, original).map_err(|_| STALE)?;
+            if let Some(run) = &input.fresh_replace {
+                let turn = original
+                    .turns
+                    .iter()
+                    .find(|t| &t.run_id == run && !t.inherited)
+                    .ok_or(STALE)?;
+                review.protect_replacement(turn);
+            } else if original
+                .turns
+                .iter()
+                .any(|t| t.sources.iter().any(Reference::delegated))
+            {
+                // A client that omitted the retry target cannot establish
+                // whether the prompt came from a protected delegation.
+                return Err(STALE.into());
+            }
+        }
         let temporary = if input.fresh || input.fresh_from.is_some() {
             if input.chat_id.is_some() {
                 return Err(STALE.into());
@@ -531,6 +580,7 @@ impl Plan {
             .transpose()?;
         review.measure();
         let confirm = review.tools.is_some()
+            || review.delegated_prompt.is_some()
             || needs_review
             || changed
             || review.bytes > LIMIT
@@ -599,6 +649,16 @@ impl Plan {
     }
 
     pub fn artifact(&self) -> Option<Attachment> {
+        if let Some(prompt) = &self.review.delegated_prompt {
+            // Explicit child selection indexes the final prompt after all
+            // excluded messages have been removed.
+            return Some(Attachment {
+                reference: prompt.source.clone(),
+                index: self.review.history.len(),
+                selected: None,
+                membership: 0,
+            });
+        }
         self.review
             .history
             .iter()
@@ -619,6 +679,7 @@ impl Plan {
             .iter()
             .filter(|p| p.origin.kind != Kind::History)
             .map(|p| &p.origin)
+            .chain(self.review.delegated_prompt.iter().map(|p| &p.source))
             .collect()
     }
 

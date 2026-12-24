@@ -29,6 +29,7 @@ fn input(account: &Account, chat: Option<&Chat>, prompt: &str) -> SendInput {
             .map(|turn| turn.run_id.clone()),
         review_draft: false,
         fresh_from: None,
+        fresh_replace: None,
         fresh: false,
         preserve_draft: false,
         replace: None,

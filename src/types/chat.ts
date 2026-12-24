@@ -95,6 +95,7 @@ export interface Send {
   preserveDraft?: boolean;
   fresh?: boolean;
   freshFrom?: string | null;
+  freshReplace?: string | null;
   reviewDraft: boolean;
   chatId: string | null;
   head: string | null;
@@ -120,6 +121,7 @@ export interface ContextPart {
 }
 
 export interface Review extends Destination {
+  delegatedPrompt?: { runId: string; source: { label: string; version: number } };
   tools?: ToolReview | null;
   projectName: string | null;
   history: ContextPart[];

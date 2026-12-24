@@ -1,9 +1,8 @@
-import type { Format } from "../types/artifact";
-import { errors, type Display, type Failure } from "./protocol";
-import { sandbox } from "./sandbox";
+import { failure, type Display } from "./protocol";
+import { sandbox, type ScriptFormat } from "./sandbox";
 
 type Request = { revision: string; step: number } & (
-  | { format: Format; source: string }
+  | { format: ScriptFormat; source: string }
   | { target: number }
 );
 
@@ -24,10 +23,6 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       reply({ revision, step, tree: active.click(data.target) });
     }
   } catch (e) {
-    const error =
-      typeof e === "string" && Object.prototype.hasOwnProperty.call(errors, e)
-        ? (e as Failure)
-        : "unavailable";
-    reply({ revision, step, error });
+    reply({ revision, step, error: failure(e) });
   }
 };

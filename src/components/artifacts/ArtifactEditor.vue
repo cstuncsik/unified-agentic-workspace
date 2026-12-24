@@ -230,7 +230,7 @@ function shortcut(event: KeyboardEvent) {
         }}</span>
         <span v-else>Read only</span>
         <button
-          v-if="target.runId"
+          v-if="target.runId && target.originLocal"
           class="re-button origin"
           data-variant="ghost"
           aria-label="Go to message"
@@ -245,6 +245,9 @@ function shortcut(event: KeyboardEvent) {
           <span>{{ target.destination?.model }}</span
           ><ArrowUpRight :size="14" />
         </button>
+        <span v-else-if="target.runId" class="outside" :title="target.destination?.accountName">
+          {{ target.destination?.model }} · Message outside this fork
+        </span>
       </template>
     </div>
 
@@ -466,7 +469,11 @@ fieldset,
   height: 25px;
   gap: 3px;
 }
-.origin span {
+.outside {
+  margin-left: auto;
+}
+.origin span,
+.outside {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;

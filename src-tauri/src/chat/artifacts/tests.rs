@@ -206,6 +206,7 @@ fn visible_variants_and_nested_forks_pin_only_generated_versions_and_never_follo
     assert!(snapshot.draft.is_none());
     assert_eq!(snapshot.revisions.len(), 1);
     assert_eq!(snapshot.revisions[0].source, "second");
+    assert!(snapshot.revisions[0].origin_local);
     assert_eq!(&snapshot.summary.selected, base);
     assert!(share(
         &e.connection().unwrap(),
@@ -221,6 +222,39 @@ fn visible_variants_and_nested_forks_pin_only_generated_versions_and_never_follo
     assert!(e
         .create_document(&prompt, "Copy", Format::Code, Some("two"))
         .is_err());
+}
+
+#[test]
+fn pin_from_another_variant_keeps_attribution_without_linking_outside_the_fork() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = launch(&dir);
+    let chat = e.create_chat(None, false, false).unwrap();
+    reply(&e, &chat, "origin", "Selected source");
+    let doc = e
+        .create_document(&chat, "Guide", Format::Markdown, Some("origin"))
+        .unwrap();
+    let id = &doc.summary.id;
+    reply(&e, &chat, "sibling", "Other variant");
+    reply(&e, &chat, "followup", "Revision");
+    let sources = serde_json::json!([{
+        "kind":"artifact","label":"Guide","artifactId":id,
+        "sourceId":doc.summary.selected,"version":1,"digest":""
+    }]);
+    e.connection()
+        .unwrap()
+        .execute(
+            "UPDATE runs SET parent='sibling',sources=?1 WHERE id='followup'",
+            [sources.to_string()],
+        )
+        .unwrap();
+    assert!(e.load_document(&chat, id).unwrap().revisions[0].origin_local);
+    let fork = e.branch_chat(&chat, Some("followup/user")).unwrap();
+    let snapshot = e.load_document(&fork, id).unwrap();
+    let preserved = &snapshot.revisions[0];
+    assert_eq!(preserved.run_id.as_deref(), Some("origin"));
+    assert_eq!(preserved.destination.as_ref().unwrap().model, "origin");
+    assert_eq!(preserved.source, "Selected source");
+    assert!(!preserved.origin_local);
 }
 
 #[test]

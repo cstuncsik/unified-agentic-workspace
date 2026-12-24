@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { displayTree } from "../src/preview/display";
 import { maxSource } from "../src/preview/protocol";
+import { markup } from "../src/preview/markup";
 import { sandbox } from "../src/preview/sandbox";
 
 it("runs local React and isolates it from host objects", async () => {
@@ -96,15 +97,14 @@ it("constructs inert nodes even when guest output is forged", () => {
 });
 
 it("keeps SVG inert, rejects malformed XML and respects source limits before running", async () => {
-  const doc = await sandbox(
+  const doc = markup(
     "svg",
     '<svg><script>throw Error()</script><circle cx="3" cy="6" r="2" onload="x()"/></svg>',
   );
-  const { root } = displayTree(doc.render());
+  const { root } = displayTree(doc);
   expect(root.querySelector("circle")?.getAttribute("cx")).toBe("3");
   expect(root.querySelector("script,[onload]")).toBeNull();
-  doc.dispose();
-  await expect(sandbox("svg", "<svg><path></svg>")).rejects.toBe("syntax");
+  expect(() => markup("svg", "<svg><path></svg>")).toThrow();
   await expect(sandbox("mermaid", "not a diagram")).rejects.toBe("diagram");
   await expect(sandbox("react", " ".repeat(maxSource + 1))).rejects.toBe("size");
 });
@@ -126,4 +126,19 @@ it.each([
   } finally {
     page?.dispose();
   }
+});
+
+it("displays static Markdown and code without script evaluation, links or resources", () => {
+  const { root } = displayTree(
+    markup(
+      "markdown",
+      "# Hello\n\n[link](https://example.test)\n\n![secret](file:///missing)\n\n<script>hidden</script>\n\n---",
+    ),
+  );
+  expect(root.querySelector("h1")?.textContent).toBe("Hello");
+  expect(root.querySelector("script,a,img")).toBeNull();
+  expect(root.textContent).toContain("<script>");
+  expect(displayTree(markup("code", "const text = '<img>'")).root.textContent).toBe(
+    "const text = '<img>'",
+  );
 });

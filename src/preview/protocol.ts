@@ -18,3 +18,9 @@ export const maxSource = 128 * 1024;
 export const maxDisplay = 256 * 1024;
 
 export type Display = { revision: string; step: number } & ({ tree: string } | { error: Failure });
+
+export function failure(e: unknown): Failure {
+  return typeof e === "string" && Object.prototype.hasOwnProperty.call(errors, e)
+    ? (e as Failure)
+    : "unavailable";
+}

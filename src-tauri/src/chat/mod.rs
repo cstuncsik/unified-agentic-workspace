@@ -36,6 +36,7 @@ pub struct SendInput {
     tools: Option<tools::Options>,
     chat_id: Option<String>,
     fresh_from: Option<String>,
+    fresh_replace: Option<String>,
     #[serde(default)]
     fresh: bool,
     #[serde(default)]

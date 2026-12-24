@@ -21,6 +21,7 @@ function revision(number: number, source: string): Revision {
     createdAt: "2026-12-24T00:00:00Z",
     base: number > 1 ? "r" + (number - 1) : null,
     runId: null,
+    originLocal: false,
     destination: null,
     conflict: false,
   };
@@ -427,4 +428,32 @@ it("creates a blank document without a provider and adopts the unsent scratch dr
   });
   expect(chat.draft).toBe("Keep this");
   expect(source().element.value).toBe(doc.revisions[0].source);
+});
+
+it("shows saved attribution without a broken link when the origin is outside a fork", async () => {
+  const doc = documentAt();
+  doc.revisions[0] = {
+    ...doc.revisions[0],
+    kind: "model",
+    runId: "sibling",
+    originLocal: false,
+    destination: {
+      accountId: "removed",
+      accountName: "Home",
+      revision: 1,
+      provider: "openAi",
+      endpoint: "https://example.org/v1",
+      model: "historical",
+      reasoning: null,
+    },
+  };
+  mockIPC((cmd) => (cmd === "load_document" ? doc : [doc]));
+  const { app, artifacts, action } = panel();
+  await artifacts.select(doc.id, "r1");
+  expect(app.text()).toContain("historical · Message outside this fork");
+  expect(app.find('[aria-label="Go to message"]').exists()).toBe(false);
+  await action("Version history");
+  expect(app.text()).toContain("historical · Home");
+  expect(app.text()).toContain("Message outside this fork");
+  expect(app.find('[aria-label="Go to message for version 1"]').exists()).toBe(false);
 });

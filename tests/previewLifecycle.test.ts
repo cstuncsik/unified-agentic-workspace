@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import ArtifactPreview from "../src/components/ArtifactPreview.vue";
@@ -29,6 +29,7 @@ it("discards mismatched, duplicate, late and superseded renderer output", async 
         data: { revision, step: 0, tree: JSON.stringify(["div", 0, [], [word]]) },
       }),
     );
+  await flushPromises();
   const [first] = workers;
   expect(first.postMessage).toHaveBeenCalledWith({
     format: "react",
@@ -42,6 +43,7 @@ it("discards mismatched, duplicate, late and superseded renderer output", async 
   reply(first, "r1", "duplicate");
   expect(view.querySelector("div")!.textContent).toBe("correct");
   await wrapper.setProps({ source: "changed" });
+  await flushPromises();
   expect(first.terminate).toHaveBeenCalled();
   reply(first, "r1", "stale");
   expect(view.textContent).toBe("");
@@ -50,6 +52,7 @@ it("discards mismatched, duplicate, late and superseded renderer output", async 
   reply(workers[1], "r1", "late");
   expect(view.textContent).toBe("");
   await wrapper.get('[aria-label="Restart preview"]').trigger("click");
+  await flushPromises();
   wrapper.unmount();
   expect(workers[2].terminate).toHaveBeenCalled();
 });
@@ -59,12 +62,14 @@ it("tears down crashed and silent workers and keeps the local buffer editable", 
   const wrapper = mount(ArtifactPreview, {
     props: { format: "html", source: "<p>Keep me</p>", revisionId: "r1" },
   });
+  await flushPromises();
   workers[0].onerror!(new ErrorEvent("error", { message: "private error" }));
   await nextTick();
   expect(workers[0].terminate).toHaveBeenCalled();
   expect(wrapper.text()).not.toContain("private error");
   expect(wrapper.get("pre").text()).toBe("<p>Keep me</p>");
   await wrapper.get('[aria-label="Restart preview"]').trigger("click");
+  await flushPromises();
   vi.advanceTimersByTime(5001);
   await nextTick();
   expect(wrapper.text()).toContain("timed out");

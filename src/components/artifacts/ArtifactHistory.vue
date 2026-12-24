@@ -38,12 +38,13 @@ function describe(item: Revision) {
             }}
             {{ item.conflict ? " · Proposed separately" : "" }}
             {{ item.id === doc.selected ? " · Current" : "" }}
+            {{ item.runId && !item.originLocal ? " · Message outside this fork" : "" }}
           </small>
         </span>
         <ChevronRight :size="15" />
       </button>
       <button
-        v-if="item.runId"
+        v-if="item.runId && item.originLocal"
         class="re-button icon"
         data-variant="ghost"
         :aria-label="'Go to message for version ' + item.number"

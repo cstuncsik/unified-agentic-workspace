@@ -1,13 +1,11 @@
 import variant from "@jitl/quickjs-singlefile-browser-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 import { transform } from "sucrase";
-import { SaxesParser } from "saxes";
-import type { Format } from "../types/artifact";
-import { md, highlightCode } from "../utils/markdownParser";
 import guest from "./guest.js?raw";
 import mermaid from "./mermaid.js?raw";
-
 import { maxSource, maxDisplay } from "./protocol";
+
+export type ScriptFormat = "react" | "html" | "mermaid";
 
 function compile(source: string) {
   if (/\bimport\s*\(/.test(source)) throw "import";
@@ -22,29 +20,11 @@ function compile(source: string) {
   }
 }
 
-function checkSvg(source: string) {
-  const parser = new SaxesParser();
-  let root = "";
-  parser.on("opentag", (tag) => (root ||= tag.name));
-  parser.on("doctype", () => {
-    throw "syntax";
-  });
-  try {
-    parser.write(source).close();
-    if (root !== "svg") throw "syntax";
-  } catch {
-    throw "syntax";
-  }
-}
-
 // One interpreter, document and event table per worker. No module loader,
 // native callbacks, Promise pump or filesystem. Drop the whole worker on exit.
-export async function sandbox(format: Format, source: string) {
+export async function sandbox(format: ScriptFormat, source: string) {
   if (source.length > maxSource) throw "size";
   if (format === "react") source = compile(source);
-  if (format === "svg") checkSvg(source);
-  if (format === "markdown") source = md.render(source);
-  if (format === "code") source = "<pre><code>" + highlightCode(source) + "</code></pre>";
   if (format === "mermaid") {
     if (source.length > 8192 || source.split(/[\n;]/).length > 100 || source.split("&").length > 32)
       throw "size";

@@ -79,6 +79,10 @@ function toggle(id: string) {
     </div>
     <div class="prompt-preview">
       <strong>{{ editable ? "New message" : "Draft" }}</strong>
+      <p v-if="review.delegatedPrompt">
+        This message may contain artifact source from a delegated task. Check the text before
+        sending, even in a new chat. Later requests exclude this message and its reply.
+      </p>
       <p v-if="review.prompt" v-scrollable class="content">{{ review.prompt }}</p>
       <p v-else>Write a message to find related passages.</p>
     </div>

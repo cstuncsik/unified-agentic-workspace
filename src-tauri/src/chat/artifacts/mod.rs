@@ -69,6 +69,7 @@ struct Revision {
     kind: String,
     created_at: String,
     run_id: Option<String>,
+    origin_local: bool,
     destination: Option<Destination>,
     conflict: bool,
 }
@@ -160,8 +161,14 @@ fn load(db: &Connection, chat: &str, id: &str) -> SqlResult<Document> {
         [chat, id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
+    // A fork may pin a version shared from another variant. Its attribution
+    // survives even when the originating reply is outside this snapshot.
     let mut query = db.prepare(
-        "SELECT * FROM artifact_revisions WHERE chat_id=?1 AND artifact_id=?2 ORDER BY number",
+        "SELECT r.*,
+            (EXISTS(SELECT 1 FROM runs WHERE conversation_id=?1 AND id=r.run_id)
+             OR EXISTS(SELECT 1 FROM fork_turns WHERE conversation_id=?1
+                       AND source_run=r.run_id AND NOT prompt_only)) AS origin_local
+         FROM artifact_revisions r WHERE r.chat_id=?1 AND r.artifact_id=?2 ORDER BY r.number",
     )?;
     let revisions = query
         .query_map([chat, id], |r| {
@@ -174,6 +181,7 @@ fn load(db: &Connection, chat: &str, id: &str) -> SqlResult<Document> {
                 kind: r.get("kind")?,
                 created_at: r.get("created_at")?,
                 run_id: r.get("run_id")?,
+                origin_local: r.get("origin_local")?,
                 destination: r
                     .get::<_, Option<String>>("destination")?
                     .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))

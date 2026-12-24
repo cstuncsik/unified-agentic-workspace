@@ -555,6 +555,7 @@ export const useChatStore = defineStore("chat", () => {
         ...input,
         fresh: true,
         freshFrom: input.chatId,
+        freshReplace: input.replace,
         preserveDraft: Boolean(input.replace),
         chatId: null,
         head: null,
@@ -562,8 +563,10 @@ export const useChatStore = defineStore("chat", () => {
         reviewDraft: false,
       };
       delete clean.artifact;
-      if (input.tools) {
-        clean.tools = limitsOnly(input.tools.limits);
+      if (input.tools) clean.tools = limitsOnly(input.tools.limits);
+      // Even without tools, an edited or retried child prompt may contain
+      // delegated artifact source. Rust rechecks its origin before sending.
+      if (clean.tools || clean.freshReplace) {
         const check = await api.prepareChat(clean);
         if (check) {
           pending.value = { input: clean, review: check, retry };
