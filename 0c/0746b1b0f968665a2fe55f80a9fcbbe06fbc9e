@@ -1,0 +1,16 @@
+docs/v1/VERIFICATION_1_0.md
+  h_185149a9116e02 55
+src/components/ChatTranscript.vue
+  h_185149a9116e02 145-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c0746b1b0f968665a2fe55f80a9fcbbe06fbc9e",
+  "prompts": {},
+  "humans": {
+    "h_185149a9116e02": {
+      "author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
