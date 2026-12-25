@@ -159,6 +159,21 @@ async function launch(
   return { app, ipc, store, providers: useProvidersStore(pinia), composer, send };
 }
 
+it("keeps the reason for a failed response accessible from its own Retry button", async () => {
+  const error = "Could not reach the provider. Check the endpoint and server.";
+  const { app } = await launch(vi.fn(), {
+    ...conversation,
+    turns: [{ ...first, status: "failed", error }],
+  });
+  const region = app.get('article [aria-live="assertive"][aria-atomic="true"]');
+  const reason = region.get("p");
+  expect(reason.text()).toBe(error);
+  expect(reason.attributes("id")).toBeTruthy();
+  expect(app.get('[aria-label="Retry response"]').attributes("aria-describedby")).toBe(
+    reason.attributes("id"),
+  );
+});
+
 it("restores the last chat without sending or falling back to a different account", async () => {
   const { app, ipc } = await launch(vi.fn(), conversation, [second]);
   expect(app.get("article header").text()).toContain("Anthropic · Old name");

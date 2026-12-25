@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -113,10 +113,16 @@ function due(age: number, name = title) {
     db.close();
   }
 }
-function worker() {
+function worker(bus?: string) {
   const home = profile();
   return execFile(exe, ["--run-due"], {
-    env: { HOME: home, UAW_TEST_DATA_DIR: home, XDG_DATA_HOME: home, PATH: process.env.PATH },
+    env: {
+      HOME: home,
+      UAW_TEST_DATA_DIR: home,
+      XDG_DATA_HOME: path.dirname(home),
+      DBUS_SESSION_BUS_ADDRESS: bus,
+      PATH: process.env.PATH,
+    },
     cwd: home,
     timeout: 60000,
   });
@@ -244,9 +250,11 @@ describe("Background automations", function () {
     await control("Save results").selectByVisibleText("Append to source chat");
     await next();
     await $("button*=Add rule").click();
-    await $("#automation-editor textarea").setValue('{"query":"Island park hours"}');
+    const exactArgs = '{"query":"Island park hours"}';
+    await $("#automation-editor textarea").setValue(exactArgs);
     await center("#automation-editor textarea");
     await capture("preapproved-light");
+    await expect($("#automation-editor textarea")).toHaveValue(exactArgs);
     await save();
     await test("automation-run").click();
     await state("completed", 3);
@@ -390,6 +398,78 @@ describe("Background automations", function () {
     }
   });
 
+  if (process.env.UAW_INSTALLED === "isolated") {
+    it("sends only a generic private notification and suppresses it during quiet hours", async () => {
+      const name = "Private alerts";
+      const daemon = spawn("dbus-daemon", ["--session", "--nofork", "--print-address"]);
+      try {
+        const [line] = await once(daemon.stdout, "data", { signal: AbortSignal.timeout(5000) });
+        const bus = line.toString().trim();
+        const monitor = spawn("stdbuf", [
+          "-oL",
+          "dbus-monitor",
+          "--address",
+          bus,
+          "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+        ]);
+        try {
+          let messages = "";
+          monitor.stdout.on("data", (data) => (messages += data));
+          await browser.waitUntil(() => messages.length > 0);
+          await click("Automations");
+          await click("New automation");
+          await control("Automation name").setValue(name);
+          await control("Automation prompt").setValue("Private reminder");
+          await control("Time zone").setValue("UTC");
+          await $("label*=Send private desktop notifications").click();
+          await next();
+          await control("Source chat").selectByVisibleText(source);
+          await next();
+          await save();
+          due(90, name);
+          expect(await once(worker(bus), "exit")).toEqual([0, null]);
+          await state("completed", 1);
+          await browser.waitUntil(() =>
+            messages.includes("An automation has an update. Open UAW to review."),
+          );
+          for (const excluded of [name, "Private reminder", draft, source, "I can help"])
+            expect(messages).not.toContain(excluded);
+          await test("automation-edit").click();
+          await $("label*=Silence alerts during quiet hours").click();
+          await browser.execute(() => {
+            const fields = document.querySelectorAll<HTMLInputElement>(
+              "#automation-editor input[type=time]",
+            );
+            for (const [index, hours] of [
+              [1, -1],
+              [2, 1],
+            ]) {
+              fields[index].value = new Date(Date.now() + hours * 3600000)
+                .toISOString()
+                .slice(11, 16);
+              fields[index].dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          });
+          await next();
+          await next();
+          await save();
+          due(30, name);
+          expect(await once(worker(bus), "exit")).toEqual([0, null]);
+          await state("completed", 2);
+          await test("automation-disable").click();
+          await expect(test("schedule")).toHaveAttribute("data-state", "disabled");
+          await click("Close automations");
+          expect(monitor.exitCode).toBe(null);
+          expect(messages.match(/member=Notify/g)).toHaveLength(1);
+        } finally {
+          monitor.kill();
+        }
+      } finally {
+        daemon.kill();
+      }
+    });
+  }
+
   it("runs a selected-source briefing entirely after Quit and continues it on reopen", async function () {
     if (!xvfb) this.skip();
     const name = "Sunrise briefing";
@@ -405,6 +485,19 @@ describe("Background automations", function () {
     await next();
     await $('[aria-label^="Include This chat · Route.txt"]').click();
     await save();
+    const timed = process.env.UAW_INSTALLED === "systemd";
+    const job = "io.n8n.uaw.v1.wake";
+    if (timed) {
+      // No explicit worker invocation or timer start is permitted here.
+      const registration = execFileSync("systemctl", ["--user", "cat", job + ".service"], {
+        encoding: "utf8",
+      });
+      expect(registration).toContain("/usr/bin/uaw");
+      expect(registration).toContain("--run-due");
+      execFileSync("systemctl", ["--user", "is-active", "--quiet", job + ".timer"]);
+    } else if (process.env.UAW_INSTALLED) {
+      await expect(test("automations")).toHaveText(expect.stringContaining("systemctl --user"));
+    }
     await click("Close automations");
     const queries = fixture.queries.length;
     const before = fixture.requests.length;
@@ -412,7 +505,26 @@ describe("Background automations", function () {
     // Check that the desktop has released the exclusive profile lock.
     execFileSync("flock", ["-w", "5", path.join(profile(), "v1", "desktop.lock"), "true"]);
     due(60, name);
-    expect(await once(worker(), "exit")).toEqual([0, null]);
+    if (timed) {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        db.exec("PRAGMA busy_timeout=5000");
+        const completed = db.prepare(
+          "SELECT id FROM occurrences WHERE kind='scheduled' AND status='completed'",
+        );
+        // WebDriver's native window is closed. Poll SQLite independently.
+        const deadline = Date.now() + 80_000;
+        while (!completed.get() && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        expect(completed.all()).toHaveLength(1);
+        console.log("Observed one completed scheduled occurrence after Quit via systemd.");
+      } finally {
+        db.close();
+      }
+    } else {
+      expect(await once(worker(), "exit")).toEqual([0, null]);
+    }
     expect(fixture.queries).toHaveLength(queries + 1);
     const body = JSON.stringify(fixture.requests.slice(before));
     expect(body).toContain(selectedText);
@@ -439,5 +551,14 @@ describe("Background automations", function () {
     expect(sent).toContain(followUp);
     expect(fixture.queries).toHaveLength(queries + 1);
     await capture("continued-briefing");
+    if (process.env.UAW_INSTALLED) {
+      await click("Automations");
+      await click("View " + name);
+      await state("completed", 1);
+      await test("automation-disable").click();
+      await expect(test("schedule")).toHaveAttribute("data-state", "disabled");
+      await click("Close automations");
+      await quitOnXvfb();
+    }
   });
 });

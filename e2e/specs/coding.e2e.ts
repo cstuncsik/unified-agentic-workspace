@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { $, browser, expect } from "@wdio/globals";
 import {
@@ -187,6 +188,56 @@ describe("Coding in a shared checkout", () => {
     expect(fixture.requests).toHaveLength(count);
     expect(fs.readFileSync(path.join(worktree, ".checks"), "utf8")).toBe("passed\n");
   });
+  if (process.env.UAW_INSTALLED) {
+    it("reopens the committed branch and hands the cached PR to an offline opener", async () => {
+      // The release app always uses GitHub's real origin. Recreate a saved
+      // association locally without an API token or a mock origin override.
+      const head = git(worktree, "rev-parse", "HEAD");
+      const summary = {
+        repository: "harbor/guide",
+        number: 68,
+        title: "Update the departure pier",
+        state: "draft",
+        head,
+        updated: new Date().toISOString(),
+      };
+      const db = new DatabaseSync(path.join(base, "v1", "chat.sqlite"));
+      try {
+        db.exec("PRAGMA busy_timeout=5000");
+        db.exec("INSERT INTO github_connection VALUES(1, 'fixture', 'absent-key')");
+        db.prepare("INSERT INTO github_pulls VALUES('github.com', 'harbor/guide', 68, ?)").run(
+          JSON.stringify(summary),
+        );
+        expect(
+          db
+            .prepare(
+              "INSERT INTO github_links SELECT id,'github.com','harbor/guide',68 FROM conversations WHERE title=?",
+            )
+            .run(child).changes,
+        ).toBe(1);
+      } finally {
+        db.close();
+      }
+      const before = fixture.requests.length;
+      await browser.reloadSession();
+      await desktop();
+      const badge = test("pr-badge");
+      await badge.waitForDisplayed({ timeout: 30000 });
+      await badge.moveTo();
+      for (const label of ["#68", summary.title, "Cached", head.slice(0, 8)]) {
+        await expect($('[role="tooltip"]')).toHaveText(expect.stringContaining(label));
+      }
+      await capture("pull-request");
+      await badge.click();
+      const opened = path.resolve(base, "../../pr-opened");
+      await browser.waitUntil(() => fs.existsSync(opened));
+      expect(fs.readFileSync(opened, "utf8").trim()).toBe(
+        "https://github.com/harbor/guide/pull/68",
+      );
+      expect(fixture.requests).toHaveLength(before);
+      expect(fs.readFileSync(path.join(worktree, ".checks"), "utf8")).toBe("passed\n");
+    });
+  }
   it("queues a writer, stops the first and archives both chats without removing work", async () => {
     await open(parent);
     await request("Wait for the tide");

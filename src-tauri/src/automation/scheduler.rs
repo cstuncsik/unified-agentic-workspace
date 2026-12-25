@@ -40,6 +40,15 @@ pub fn reconcile(profile: &Profile, enabled: bool) -> Result<String, String> {
     })
 }
 
+// An old installer must not unregister the job of an app that was moved.
+// Only normal in-app reconciliation can migrate an owned job to a new path.
+pub fn remove_installed(profile: &Profile) -> Result<(), String> {
+    if profile.is_isolated() {
+        return Ok(());
+    }
+    platform::remove_installed(&executable()?)
+}
+
 fn executable() -> Result<String, String> {
     let path = std::env::current_exe().map_err(|_| PATH_ERROR)?;
     #[cfg(target_os = "linux")]
@@ -77,9 +86,14 @@ fn executable() -> Result<String, String> {
 // Run only fixed, native scheduler utilities. Never pass through scheduler
 // diagnostics since they can include usernames, paths or job environments.
 fn run(mut cmd: Command) -> Result<Output, String> {
+    // Windows consumes only the exit code. Never let PowerShell block
+    // the scheduler while writing to an unread pipe.
+    #[cfg(windows)]
+    cmd.stdout(Stdio::null());
+    #[cfg(unix)]
+    cmd.stdout(Stdio::piped());
     let mut child = cmd
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| platform::HELP)?;
@@ -123,6 +137,10 @@ mod registration {
     pub(super) fn update(path: &Path, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
         if old == new {
             return Ok(());
+        }
+        // Never replace or delete a changed registration after an OS call.
+        if old.is_some() && existing(path, "")?.as_deref() != old {
+            return Err(CONFLICT.into());
         }
         let Some(content) = new else {
             return fs::remove_file(path).map_err(|_| platform::HELP.into());

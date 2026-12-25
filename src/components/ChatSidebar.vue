@@ -42,7 +42,7 @@ const artifacts = useArtifactsStore();
 const library = useLibraryStore();
 const history = ref<HTMLElement>();
 const archiveOpen = ref(false);
-const menu = shallowRef<{ id: string; anchor: DOMRect }>();
+const menu = shallowRef<{ id: string; anchor: DOMRect; pointer: boolean }>();
 const menuItem = computed(() => menu.value && chat.byId.get(menu.value.id));
 const selected = computed(() => chat.current?.id);
 const sections = computed(() => [
@@ -123,7 +123,11 @@ function toggle(item: RecentChat) {
 }
 
 function actions(event: Event, id: string) {
-  menu.value = { id, anchor: (event.currentTarget as HTMLElement).getBoundingClientRect() };
+  menu.value = {
+    id,
+    anchor: (event.currentTarget as HTMLElement).getBoundingClientRect(),
+    pointer: event instanceof MouseEvent && (event.detail > 0 || event.button === 2),
+  };
 }
 
 async function child(id: string) {
@@ -436,6 +440,7 @@ function move(event: KeyboardEvent, row?: ChatRow) {
       v-if="menu && menuItem"
       :item="menuItem"
       :anchor="menu.anchor"
+      :opened-by-pointer="menu.pointer"
       @child="child"
       @close="menu = undefined"
     />

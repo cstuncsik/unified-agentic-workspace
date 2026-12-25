@@ -142,6 +142,8 @@ section:focus-visible {
   outline-offset: -2px;
 }
 .messages {
+  /* Keep WebKit's multiline selection highlight inside the message column. */
+  position: relative;
   max-width: 704px;
   margin: auto;
   padding-block: 10px;

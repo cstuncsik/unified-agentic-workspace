@@ -5,7 +5,7 @@
 #
 #   docker build -f Dockerfile.e2e -t uaw-e2e .
 #   docker run --rm uaw-e2e
-FROM rust:1-bookworm
+FROM rust:1-bookworm AS base
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -40,13 +40,24 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
-# Build the real debug binary (frontend + Rust) once at image build time.
-RUN pnpm e2e:build
-
 # Headless WebKit needs these or it hangs on launch under Xvfb.
 ENV UAW_XVFB_CAPTURE=1 \
     WEBKIT_DISABLE_COMPOSITING_MODE=1 \
     WEBKIT_DISABLE_DMABUF_RENDERER=1
+
+# Opt in with --target installed. No production keys or enabled update feed.
+FROM base AS installed
+RUN apt-get update && apt-get install -y --no-install-recommends dbus-bin dbus-daemon fonts-noto-cjk imagemagick \
+ && rm -rf /var/lib/apt/lists/* \
+ && pnpm tauri build --bundles deb -- --locked \
+ && node scripts/release/debian.mjs src-tauri/target/release/bundle/deb/*.deb \
+      "$(node -p 'require("./package.json").version')" /tmp/uaw.deb \
+ && dpkg -i /tmp/uaw.deb
+CMD ["bash", "scripts/installed-linux.sh"]
+
+# Build the real debug binary (frontend + Rust) once at image build time.
+FROM base AS debug
+RUN pnpm e2e:build
 
 # run-e2e.sh starts Xvfb itself (xvfb-run deadlocks with wdio's forked workers).
 CMD ["bash", "scripts/run-e2e.sh"]

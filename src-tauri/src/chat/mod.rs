@@ -198,6 +198,10 @@ struct Signal {
 }
 
 impl ActiveRuns {
+    pub(crate) fn idle(&self) -> bool {
+        self.0.lock().is_ok_and(|data| data.is_empty())
+    }
+
     fn enter<'a>(&'a self, id: &'a str, parent: Option<&str>) -> Result<ActiveRun<'a>, String> {
         let (tx, cancel) = watch::channel(false);
         let mut active = self.0.lock().map_err(|_| DATABASE)?;

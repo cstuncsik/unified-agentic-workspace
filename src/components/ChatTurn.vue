@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
 import {
   Check,
   Brain,
@@ -26,6 +26,7 @@ import ToolAction from "./tools/ToolAction.vue";
 import RunBudget from "./tools/RunBudget.vue";
 
 const props = defineProps<{ turn: Turn }>();
+const failureId = useId();
 const emit = defineEmits<{ open: [id: string, runId?: string] }>();
 const chat = useChatStore();
 const artifacts = useArtifactsStore();
@@ -213,7 +214,11 @@ async function copyCode(event: MouseEvent) {
               : "Reply failed"
         }}
       </p>
-      <p v-if="turn.error" role="alert">{{ turn.error }}</p>
+      <!-- Mount the live region before the provider can return an error.
+           The retry button also exposes the reason on a later visit. -->
+      <div aria-live="assertive" aria-atomic="true">
+        <p v-if="turn.error" :id="failureId" class="failure">{{ turn.error }}</p>
+      </div>
       <footer v-if="!active">
         <div class="actions">
           <div
@@ -271,6 +276,7 @@ async function copyCode(event: MouseEvent) {
             class="re-button icon"
             data-variant="ghost"
             :aria-label="retry"
+            :aria-describedby="turn.error ? failureId : undefined"
             :title="chat.selected ? retry + ' with ' + chat.selected.model : 'Select a model first'"
             :disabled="!chat.canRun || Boolean(chat.editing) || !chat.selected"
             @click="chat.submit(turn)"
@@ -455,6 +461,7 @@ footer {
 }
 .stream,
 .state,
+.failure,
 [role="alert"] {
   margin-top: 10px;
   font-size: 13px;
@@ -475,6 +482,7 @@ footer {
     opacity: 0.3;
   }
 }
+.failure,
 [role="alert"] {
   color: var(--re-color-danger-text);
 }

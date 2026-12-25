@@ -307,7 +307,7 @@ pub(crate) fn startup(app: AppHandle) {
 pub fn headless(remove: bool) -> Result<(), String> {
     let profile = Profile::resolve().map_err(|_| DB)?;
     if remove {
-        return scheduler::reconcile(&profile, false).map(|_| ());
+        return scheduler::remove_installed(&profile);
     }
     if !profile.database().try_exists().map_err(|_| DB)? {
         return Ok(());
@@ -324,6 +324,7 @@ pub fn headless(remove: bool) -> Result<(), String> {
             return Err("Keychain unavailable.".into());
         }
     }
+    let _gate = profile.worker_gate(false).map_err(|_| DB)?;
     let engine = Engine::worker(profile).map_err(|_| DB)?;
     worker::drain(&engine)
 }

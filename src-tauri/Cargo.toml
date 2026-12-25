@@ -1,8 +1,8 @@
 [package]
 name = "uaw"
-version = "0.9.0-dev.0"
+version = "1.0.0-rc.1"
 description = "Unified Agentic Workspace"
-authors = ["you"]
+license = "MIT"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -28,6 +28,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
 chrono-tz = "0.10"
+semver = "1"
+minisign-verify = "0.2.5"
+tauri-plugin-updater = { version = "~2.10.1", default-features = false, features = ["zip"] }
 tauri-plugin-global-shortcut = "~2.3"
 notify-rust = "4"
 cpal = "0.16"

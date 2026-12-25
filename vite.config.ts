@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Plugin, type UserConfig } from "vite";
 import { build } from "esbuild";
 import vue from "@vitejs/plugin-vue";
 
@@ -7,7 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 
 // Bundle the guest as data. No application module imports its exports or
 // evaluates artifact code. Only the disposable interpreter loads this text.
-function guestBundle(): Plugin {
+type Observe = (id: string, bundle: string) => void;
+function guestBundle(observe?: Observe): Plugin {
   return {
     name: "uaw-guest",
     enforce: "pre",
@@ -20,17 +21,25 @@ function guestBundle(): Plugin {
         platform: "browser",
         format: "iife",
         write: false,
+        metafile: !!observe,
       });
+      if (observe && result.metafile) {
+        for (const output of Object.values(result.metafile.outputs)) {
+          for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {
+            if (bytesInOutput) observe(input, id.endsWith("guest.js?raw") ? "guest" : "diagram");
+          }
+        }
+      }
       return "export default " + JSON.stringify(result.outputFiles[0].text);
     },
   };
 }
 
 // https://vite.dev/config/
-export default defineConfig(async () => ({
-  plugins: [vue(), guestBundle()],
+export const appConfig = (observe?: Observe): UserConfig => ({
+  plugins: [vue(), guestBundle(observe)],
   worker: {
-    plugins: () => [guestBundle()],
+    plugins: () => [guestBundle(observe)],
     rollupOptions: { output: { inlineDynamicImports: true } },
   },
 
@@ -55,4 +64,6 @@ export default defineConfig(async () => ({
       ignored: ["**/src-tauri/**"],
     },
   },
-}));
+});
+
+export default defineConfig(appConfig());

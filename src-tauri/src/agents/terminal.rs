@@ -44,6 +44,10 @@ enum Input {
 }
 
 impl Registry {
+    pub(crate) fn idle(&self) -> bool {
+        self.0.lock().is_ok_and(|data| data.active.is_empty())
+    }
+
     pub(super) fn local(&self) -> Result<Plan, String> {
         self.0
             .lock()

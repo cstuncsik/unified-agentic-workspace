@@ -38,6 +38,14 @@ fn systemctl(args: &[&str]) -> Result<String, String> {
 }
 
 pub(super) fn configure(worker: Option<&str>) -> Result<(), String> {
+    installed(worker, None)
+}
+
+pub(super) fn remove_installed(path: &str) -> Result<(), String> {
+    installed(None, Some(path))
+}
+
+fn installed(worker: Option<&str>, uninstall: Option<&str>) -> Result<(), String> {
     let dir = dirs::config_dir().ok_or(HELP)?.join("systemd/user");
     let timer = format!("{NAME}.timer");
     let task = format!("{NAME}.service");
@@ -47,6 +55,9 @@ pub(super) fn configure(worker: Option<&str>) -> Result<(), String> {
     let old_task = registration::existing(&service_file, HEADER)?;
     if old_timer.is_none() && old_task.is_none() && worker.is_none() {
         return Ok(());
+    }
+    if uninstall.is_some_and(|path| old_task.as_deref() != Some(service(path).as_str())) {
+        return Err(CONFLICT.into());
     }
     // A same-name unit from another search path must not be shadowed.
     for (unit, path) in [(&timer, &timer_file), (&task, &service_file)] {
