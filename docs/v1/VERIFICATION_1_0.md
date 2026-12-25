@@ -52,6 +52,7 @@ Models, search, transcription and service failures use local fixtures. **Skipped
 
 ## Quality and accessibility
 
+- **Passed** chat actions in the development sidebar with sample data in WebKit and Chrome on macOS. [Click and hover Rename](screenshots/1.0/menu-pointer.png) to check that only one row lights up. [Open with the keyboard](screenshots/1.0/menu-keyboard.png) to check the single inset focus ring. Arrow keys wrapped past disabled Delete, and Escape restored keyboard focus in both themes.
 - **Passed** [multiline reply selection](screenshots/1.0/selection.png) in the development transcript with sample text in Playwright WebKit on macOS. Drag across several lists and headings in both directions. At 440 and 1180 px in light and dark themes, all four selections covered the same 400 characters and changed no pixels outside the message column.
 - **Passed** installed keyboard navigation, focus return, [light](screenshots/1.0/updates-light.png) and [dark](screenshots/1.0/updates-dark.png) settings, a [452 px layout](screenshots/1.0/launch-narrow.png) and 125% CSS zoom at 580 × 800. Sample profile text contrast measured 5.86∶1 light and 7.36∶1 dark. The light muted token was darkened. These samples cannot establish whole-app conformance.
 - **Passed** keyboard access to the inactive update explanation and the reason for retrying a failed request with Orca 43.1 on Debian arm64. **Failed** automatic failure announcement in that configuration. See [screen-reader evidence](ACCESSIBILITY_1_0.md). **Unverified** VoiceOver, Narrator and NVDA.

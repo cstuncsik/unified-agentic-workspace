@@ -177,6 +177,23 @@ it("keeps keyboard focus through a search refresh and opens title matches on Ent
   expect(sidebar.emitted("open")).toEqual([["Packing", undefined]]);
 });
 
+it("opens chat actions without selecting a command on click and skips disabled items with arrows", async () => {
+  const { sidebar } = launch([chat("Trip", null, { status: "streaming" })]);
+  await sidebar.get('[aria-label="Actions for Trip"]').trigger("click", { detail: 1 });
+  const panel = sidebar.get('[aria-label="Chat actions"] [autofocus]');
+  // The jsdom showModal stub leaves the native autofocus step to this test.
+  (panel.element as HTMLElement).focus();
+  expect(document.activeElement).toBe(panel.element);
+  const [first, , , archive, remove] = sidebar.findAll("dialog button");
+  expect(remove.attributes("disabled")).toBeDefined();
+  await panel.trigger("keydown", { key: "ArrowUp" });
+  expect(document.activeElement).toBe(archive.element);
+  await archive.trigger("keydown", { key: "ArrowDown" });
+  expect(document.activeElement).toBe(first.element);
+  await first.trigger("keydown", { key: "ArrowUp" });
+  expect(document.activeElement).toBe(archive.element);
+});
+
 it("offers independent child creation and rename, protects active chats and confirms deletion", async () => {
   const { sidebar, store, update, branch } = launch([chat("Trip", null, { status: "pending" })]);
   const actions = () => sidebar.get('[aria-label="Actions for Trip"]').trigger("click");
@@ -188,6 +205,7 @@ it("offers independent child creation and rename, protects active chats and conf
   expect(sidebar.emitted("created")).toHaveLength(1);
   store.recents = [chat("Trip")];
   await sidebar.get('[title="Trip"]').trigger("keydown", { shiftKey: true, key: "F10" });
+  expect(sidebar.find("dialog [autofocus]").exists()).toBe(false);
   await sidebar.findAll("dialog button")[1].trigger("click");
   const title = sidebar.get('[aria-label="Chat title"]');
   await title.setValue("   ");

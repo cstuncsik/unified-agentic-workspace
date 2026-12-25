@@ -15,7 +15,7 @@ import { useChatStore } from "../stores/chat";
 import type { ChatChange, RecentChat } from "../types/chat";
 import { useConfirm } from "../composables/useConfirm";
 
-const props = defineProps<{ item: RecentChat; anchor: DOMRect }>();
+const props = defineProps<{ item: RecentChat; anchor: DOMRect; openedByPointer: boolean }>();
 const emit = defineEmits<{ close: []; child: [id: string] }>();
 const chat = useChatStore();
 const library = useLibraryStore();
@@ -32,18 +32,21 @@ onMounted(() => {
   const el = dialog.value!;
   el.showModal();
   const { bottom, left, top } = props.anchor;
-  el.style.setProperty("--x", Math.min(left, window.innerWidth - el.offsetWidth - 8) + "px");
-  el.style.setProperty(
-    "--y",
-    (bottom + el.offsetHeight < window.innerHeight - 12
-      ? bottom + 4
-      : Math.max(8, top - el.offsetHeight - 4)) + "px",
-  );
+  const gap = 8;
+  const below = bottom + gap;
+  const above = Math.max(gap, top - el.offsetHeight - gap);
+  const y = below + el.offsetHeight <= window.innerHeight - gap ? below : above;
+  el.style.setProperty("--x", Math.min(left, window.innerWidth - el.offsetWidth - gap) + "px");
+  el.style.setProperty("--y", y + "px");
 });
 
 function move(delta: number) {
   const buttons = Array.from(dialog.value!.querySelectorAll<HTMLButtonElement>("button:enabled"));
   const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (current < 0) {
+    buttons[delta > 0 ? 0 : buttons.length - 1]?.focus();
+    return;
+  }
   buttons[(current + delta + buttons.length) % buttons.length]?.focus();
 }
 
@@ -143,6 +146,8 @@ async function change(action: ChatChange) {
     <div
       v-else
       class="re-menu__panel"
+      :tabindex="openedByPointer ? -1 : undefined"
+      :autofocus="openedByPointer || undefined"
       @keydown.down.prevent="move(1)"
       @keydown.up.prevent="move(-1)"
     >
@@ -195,9 +200,14 @@ async function change(action: ChatChange) {
 .re-menu__panel {
   position: static;
   box-shadow: none;
+  border-color: var(--re-color-border-strong);
   border-radius: inherit;
   padding: 5px;
   background: var(--re-color-bg);
+}
+/* A pointer-opened menu receives focus without preselecting a command. */
+.re-menu__panel:focus {
+  outline: none;
 }
 .re-menu__item {
   display: flex;
@@ -206,6 +216,10 @@ async function change(action: ChatChange) {
   font-size: 13px;
   border-radius: 8px;
   padding: 9px 11px;
+}
+.re-menu__item:focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
 }
 .delete:enabled {
   color: var(--re-color-danger-text);
