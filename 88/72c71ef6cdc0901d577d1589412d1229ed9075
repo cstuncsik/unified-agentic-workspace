@@ -1,0 +1,25 @@
+docs/v1/VERIFICATION_1_0.md
+  s_dda92b1849c1ad::t_d5f51c799500e6 55
+src/components/ChatActions.vue
+  s_dda92b1849c1ad::t_3554a64e7f37c9 18,35-40,46-49,149-150,203,208-211,220-223
+src/components/ChatSidebar.vue
+  s_dda92b1849c1ad::t_f6174541f539e8 45,126-130,443
+tests/chatTree.test.ts
+  s_dda92b1849c1ad::t_204a4c2b3ae0e8 180-196,208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8872c71ef6cdc0901d577d1589412d1229ed9075",
+  "prompts": {},
+  "sessions": {
+    "s_dda92b1849c1ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97da4e6a-7972-4d56-bacf-364e606b071d",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Csaba Tuncsik <csaba.tuncsik@gmail.com>"
+    }
+  }
+}
